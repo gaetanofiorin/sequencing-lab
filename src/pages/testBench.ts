@@ -796,6 +796,7 @@ on('log-clear', 'click', () => {
 
 // ───────────────────────── init ─────────────────────────
 
+$('build').textContent = __BUILD__;
 updateRefInfo();
 renderWalkTable();
 renderCalTable();
