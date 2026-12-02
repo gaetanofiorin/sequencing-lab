@@ -51,7 +51,7 @@ MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw �
 - [x] With overlapping (legato) notes, **GATE stays high through the phrase while TRIG fires on every note**, confirmed 2026-12-02. One note stream therefore gives two rhythmic layers: phrases on GATE, attacks on TRIG.
 - [ ] Mother-32 at ±2 via RPN: is the range kept after a power cycle? How fine are its bend steps?
 - [x] Portamento (CC 65 on) **glides in every case**: detached notes, legato notes, and bend-only changes. It slews the whole PITCH output. Confirmed 2026-12-02. For glide on chosen notes only, the sequencer can switch CC 65 on and off per note.
-- [ ] Does CLK at /1 pass irregular ticks through 1:1, or regenerate a tempo? (Running vs Always) (test 5)
+- [x] CLK at /1 **passes irregular ticks through 1:1** and stays silent in the pauses, in both Clock Mode Running and Always. Confirmed 2026-12-02. CLK can therefore carry a free rhythm line driven by MIDI clock bytes. Running mode is the safer choice, because the manual says Always keeps clocking after a MIDI Stop.
 - [ ] Which message fires RST: Start, Song Position, or System Reset? (test 6)
 - [ ] Is HighRes CC the MSB on CC n plus the LSB on CC n+32? (test 7)
 - [ ] Does USB MIDI reach the Mother-32 through the Palette's MIDI OUT? (test 8)
