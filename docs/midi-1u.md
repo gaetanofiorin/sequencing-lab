@@ -48,6 +48,7 @@ MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw �
 - [ ] DAC resolution, i.e. how finely pitch bend can actually move PITCH (test 1)
 - [x] Accuracy of a 19-EDO walk against a tuner (test 2)
 - [x] Articulation of detached, back-to-back and overlapping notes (test 3)
+- [x] With overlapping (legato) notes, **GATE stays high through the phrase while TRIG fires on every note**, confirmed 2026-12-02. One note stream therefore gives two rhythmic layers: phrases on GATE, attacks on TRIG.
 - [ ] Mother-32 at ±2 via RPN: is the range kept after a power cycle? How fine are its bend steps?
 - [ ] Does portamento apply to detached notes, and to bend-only changes? (test 4)
 - [ ] Does CLK at /1 pass irregular ticks through 1:1, or regenerate a tempo? (Running vs Always) (test 5)
