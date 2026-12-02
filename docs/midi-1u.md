@@ -50,6 +50,8 @@ MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw �
 - [x] Articulation of detached, back-to-back and overlapping notes (test 3)
 - [x] With overlapping (legato) notes, **GATE stays high through the phrase while TRIG fires on every note**, confirmed 2026-12-02. One note stream therefore gives two rhythmic layers: phrases on GATE, attacks on TRIG.
 - [x] Mother-32 **remembers the bend range set via RPN (±2) after a power cycle**. Confirmed 2026-12-02.
+- Mother-32 calibration readings, 2026-12-02 (warm, C4 tuned to 0 with the Frequency knob), uncorrected tuner deviation in cents:
+  C1 −32 · C2 −20 · C3 −11 · C4 0 · C5 +2 · C6 +15 · C7 +23 · C8 +35. That is about 10¢ per octave, with a flat spot between C4 and C5.
 - [ ] Mother-32: how fine are its bend steps? (optional: sweep test 1 in 1¢ steps)
 - [x] Portamento (CC 65 on) **glides in every case**: detached notes, legato notes, and bend-only changes. It slews the whole PITCH output. Confirmed 2026-12-02. For glide on chosen notes only, the sequencer can switch CC 65 on and off per note.
 - [x] CLK at /1 **passes irregular ticks through 1:1** and stays silent in the pauses, in both Clock Mode Running and Always. Confirmed 2026-12-02. CLK can therefore carry a free rhythm line driven by MIDI clock bytes. Running mode is the safer choice, because the manual says Always keeps clocking after a MIDI Stop.
