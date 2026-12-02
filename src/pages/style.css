@@ -132,3 +132,11 @@ button.subtle { border-color: transparent; color: var(--dim); }
 .pv-cell.now { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
 /* Grid items default to min-width: auto, which lets wide content (the cycle preview) stretch the page. */
 main > .card { min-width: 0; }
+.patch-bar .row { margin: 4px 0; }
+.patch-bar input[type='text'] {
+  width: 220px; background: #111317; border: 1px solid var(--line); border-radius: 4px; padding: 3px 8px; color: var(--text); font-weight: 600;
+}
+.patch-bar select { max-width: 220px; }
+.spacer { flex: 1; }
+.pv-cell.future { opacity: 0.35; }
+.stream-empty { padding: 10px 12px; display: block; }

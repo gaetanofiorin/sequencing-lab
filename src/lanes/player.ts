@@ -61,6 +61,20 @@ export class LanesPlayer implements Pattern {
     this.highAtBoundary = { gate: false, clk: false, mod: false, cc: false };
   }
 
+  /** Number of the next beat to be generated (beats before it have been passed to onStep). */
+  get nextIndex(): number {
+    return this.index;
+  }
+
+  /** The next `n` beats after those already generated, computed on a copy (playback is unaffected). */
+  peek(n: number): Step[] {
+    if (n <= 0) return [];
+    const copy = this.engine.clone();
+    const steps = this.current ? [this.current] : [];
+    while (steps.length < n) steps.push(copy.step());
+    return steps;
+  }
+
   query(_start: number, end: number): SeqEvent[] {
     const out: SeqEvent[] = [];
     while (this.time < end) {

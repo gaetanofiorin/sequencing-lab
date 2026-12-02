@@ -59,6 +59,15 @@ describe('LanesPlayer', () => {
     ]);
   });
 
+  it('peeks ahead without disturbing playback', () => {
+    const player = new LanesPlayer(new LanesEngine(pitchLanes), () => pitchLanes, { beat: () => 1, pitch: (d) => 60 + d });
+    player.query(0, 3); // beats 0, 1, 2
+    expect(player.nextIndex).toBe(3);
+    expect(player.peek(4).map((s) => s.degree)).toEqual([0, 3, 7, 7]); // beats 3..6
+    const later = notes(player.query(3, 7)).map((n) => n.pitch - 60);
+    expect(later).toEqual([0, 3, 7, 7]);
+  });
+
   it('CLK lanes send one pulse per trigger', () => {
     const lanes: Lane[] = [{ id: 'C', kind: 'rhythm', cells: cells('x.xx'), dest: 'clk', tie: false }];
     const pulses = play(lanes, 4).filter((e) => e.kind === 'pulse');

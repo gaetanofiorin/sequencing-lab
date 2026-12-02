@@ -80,6 +80,15 @@ export class LanesEngine {
     this.prevOn = this.lanes.map(() => false);
   }
 
+  /** An independent copy in the same state, for looking ahead without disturbing playback. */
+  clone(): LanesEngine {
+    const copy = new LanesEngine();
+    copy.lanes = this.lanes;
+    copy.pos = [...this.pos];
+    copy.prevOn = [...this.prevOn];
+    return copy;
+  }
+
   /** A string that identifies the complete state; equal keys mean the future is identical. */
   stateKey(): string {
     return this.pos.join(',') + '|' + this.prevOn.map((b) => (b ? 1 : 0)).join('');

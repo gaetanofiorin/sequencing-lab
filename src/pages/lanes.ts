@@ -43,6 +43,7 @@ function pill(id: string, text: string, state: '' | 'ok' | 'bad' | 'live' = ''):
 // ───────────────────────── patch (saved in the browser) ─────────────────────────
 
 interface Patch {
+  name: string;
   beatMs: number;
   base: number;
   /** 'edo', a preset id, or 'scala' */
@@ -58,6 +59,7 @@ const cells = (s: string) => [...s].map((c) => c === 'x');
 
 function examplePatch(): Patch {
   return {
+    name: 'Example',
     beatMs: 250,
     base: 60,
     tuning: 'edo',
@@ -74,7 +76,7 @@ function examplePatch(): Patch {
 function loadPatch(): Patch {
   try {
     const p = JSON.parse(localStorage.getItem(PATCH_KEY) ?? 'null');
-    if (p && Array.isArray(p.lanes)) return { ...examplePatch(), ...p };
+    if (p && Array.isArray(p.lanes)) return { ...examplePatch(), ...p, name: p.name || 'Untitled' };
   } catch {
     /* fall through */
   }
@@ -82,18 +84,165 @@ function loadPatch(): Patch {
 }
 
 let patch = loadPatch();
-const setup: { voice: string; monitor: boolean; synthEnv: string; attackMs: number; decayMs: number } = {
+const setup: { voice: string; monitor: boolean; synthEnv: string; attackMs: number; decayMs: number; reverb: number } = {
   voice: 'u',
   monitor: true,
   synthEnv: 'any',
   attackMs: 5,
   decayMs: 300,
+  reverb: 0.3,
   ...JSON.parse(localStorage.getItem(SETUP_KEY) ?? '{}'),
 };
 
+/** The working copy is saved on every edit, so nothing is lost on reload. */
 function savePatch(): void {
   localStorage.setItem(PATCH_KEY, JSON.stringify(patch));
+  updatePatchState();
 }
+
+// ───────────────────────── patch library ─────────────────────────
+
+const LIBRARY_KEY = 'sequencing-lab.lanes-patches';
+const FILE_FORMAT = 'sequencing-lab.lanes';
+let library: Record<string, Patch> = JSON.parse(localStorage.getItem(LIBRARY_KEY) ?? '{}');
+
+function saveLibrary(): void {
+  localStorage.setItem(LIBRARY_KEY, JSON.stringify(library));
+}
+
+/** Whether the working copy differs from the saved patch of the same name. */
+function isModified(): boolean {
+  const saved = library[patch.name];
+  return !saved || JSON.stringify(saved) !== JSON.stringify(patch);
+}
+
+function updatePatchState(): void {
+  const saved = patch.name in library;
+  $('patch-state').textContent = !saved ? 'not saved yet' : isModified() ? 'unsaved changes' : 'saved';
+}
+
+function renderPatchBar(): void {
+  input('patch-name').value = patch.name;
+  const names = Object.keys(library).sort((a, b) => a.localeCompare(b));
+  select('patch-list').replaceChildren(
+    new Option(names.length ? '— choose —' : '— none yet —', ''),
+    ...names.map((n) => new Option(n, n)),
+  );
+  select('patch-list').value = patch.name in library ? patch.name : '';
+  updatePatchState();
+}
+
+/** Check a patch read from storage or a file; fill in anything missing. */
+function sanitize(p: unknown, fallbackName: string): Patch | null {
+  if (!p || typeof p !== 'object' || !Array.isArray((p as Patch).lanes)) return null;
+  const lanes = (p as Patch).lanes.filter(
+    (l) => l && typeof l.id === 'string' && ['pitch', 'rhythm', 'control'].includes(l.kind) && Array.isArray(l.cells) && l.cells.length > 0,
+  );
+  return { ...examplePatch(), ...(p as Patch), name: String((p as Patch).name || fallbackName), lanes };
+}
+
+/** Make `p` the working patch: update every control, the engine (live, if playing) and the views. */
+function applyPatch(p: Patch): void {
+  patch = structuredClone(p);
+  input('beat').value = String(patch.beatMs);
+  input('base').value = String(patch.base);
+  input('edo').value = String(patch.edo);
+  select('tuning').value = patch.tuning;
+  showBpm();
+  tuningChanged();
+  lanesChanged(true);
+  renderPatchBar();
+}
+
+function download(filename: string, data: unknown): void {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: filename });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const safeFilename = (s: string) => s.replace(/[^\w\- ]+/g, '').trim() || 'patch';
+
+input('patch-name').addEventListener('change', () => {
+  // Renaming only changes the working copy; Save stores it under the new name.
+  patch.name = input('patch-name').value.trim() || 'Untitled';
+  input('patch-name').value = patch.name;
+  savePatch();
+  renderPatchBar();
+});
+
+$('patch-save').addEventListener('click', () => {
+  const name = input('patch-name').value.trim() || 'Untitled';
+  if (name !== patch.name && name in library && !confirm(`Replace the saved patch "${name}"?`)) return;
+  patch.name = name;
+  library[name] = structuredClone(patch);
+  saveLibrary();
+  savePatch();
+  renderPatchBar();
+  message(`Saved "${name}".`);
+});
+
+select('patch-list').addEventListener('change', () => {
+  const name = select('patch-list').value;
+  if (!name || !library[name]) return;
+  if (isModified() && !confirm(`Discard the unsaved changes to "${patch.name}"?`)) {
+    renderPatchBar();
+    return;
+  }
+  applyPatch(library[name]);
+});
+
+$('patch-delete').addEventListener('click', () => {
+  const name = select('patch-list').value;
+  if (!name) return message('Choose a saved patch to delete.');
+  if (!confirm(`Delete the saved patch "${name}"? This can't be undone (unless you exported it).`)) return;
+  delete library[name];
+  saveLibrary();
+  renderPatchBar();
+});
+
+$('patch-export').addEventListener('click', () => {
+  download(`${safeFilename(patch.name)}.lanes.json`, { format: FILE_FORMAT, version: 1, patches: [patch] });
+});
+
+$('patch-backup').addEventListener('click', () => {
+  const patches = Object.values(library);
+  if (patches.length === 0) return message('No saved patches to back up yet.');
+  download(`lanes-patches-${new Date().toISOString().slice(0, 10)}.json`, { format: FILE_FORMAT, version: 1, patches });
+});
+
+$('patch-import').addEventListener('click', () => input('patch-file').click());
+
+input('patch-file').addEventListener('change', async () => {
+  const file = input('patch-file').files?.[0];
+  input('patch-file').value = '';
+  if (!file) return;
+  let data: unknown;
+  try {
+    data = JSON.parse(await file.text());
+  } catch {
+    return message(`${file.name} is not a patch file.`);
+  }
+  const list = Array.isArray((data as { patches?: unknown[] })?.patches) ? (data as { patches: unknown[] }).patches : [data];
+  const imported: Patch[] = [];
+  for (const raw of list) {
+    const p = sanitize(raw, file.name.replace(/\.(lanes\.)?json$/i, ''));
+    if (!p) continue;
+    let name = p.name;
+    for (let i = 2; name in library; i++) name = `${p.name} (${i})`;
+    p.name = name;
+    library[name] = p;
+    imported.push(p);
+  }
+  if (imported.length === 0) return message(`No patches found in ${file.name}.`);
+  saveLibrary();
+  if (isModified() && !confirm(`Imported ${imported.length} patch(es). Open "${imported[0].name}" now and discard unsaved changes to "${patch.name}"?`)) {
+    renderPatchBar();
+    return;
+  }
+  applyPatch(imported[0]);
+  message(`Imported ${imported.length} patch${imported.length > 1 ? 'es' : ''}.`);
+});
 
 function newLaneId(): string {
   const used = new Set(patch.lanes.map((l) => l.id));
@@ -143,7 +292,7 @@ function voiceSink(): Sink | null {
   return setup.voice === 'u' ? rig.midi1u : setup.voice === 'm' ? rig.mother32 : null;
 }
 
-/** Configure the internal synth's envelope from the setup controls. */
+/** Configure the internal synth (envelope, reverb) from the setup controls. */
 function applySynthEnvelope(): void {
   document.querySelectorAll<HTMLElement>('label.ad').forEach((el) => (el.hidden = setup.synthEnv === 'follow'));
   if (!rig.synth) return;
@@ -153,6 +302,7 @@ function applySynthEnvelope(): void {
     attack: setup.attackMs / 1000,
     decay: setup.decayMs / 1000,
   };
+  rig.synth.setReverb(setup.reverb);
 }
 
 async function play(): Promise<void> {
@@ -180,6 +330,7 @@ async function play(): Promise<void> {
     }
   }, [voice, synth, jacks]);
   player.rewind();
+  streamLog.clear();
   transport.play([{ pattern: player, sinks: [split] }]);
   pill('transport-status', 'Playing', 'live');
 }
@@ -202,7 +353,14 @@ transport.onStop = () => {
   pill('transport-status', 'Stopped');
 };
 
+/** Every beat generated so far (recent ones only), for the stream view. */
+const streamLog = new Map<number, Step>();
+const STREAM_PAST = 32;
+const STREAM_FUTURE = 16;
+
 player.onStep = (k, time, step) => {
+  streamLog.set(k, step);
+  streamLog.delete(k - STREAM_PAST - 8);
   const id = window.setTimeout(() => {
     cues.delete(id);
     showStep(k, step);
@@ -217,6 +375,7 @@ function showStep(k: number, step: Step): void {
   });
   const col = previewIndex(k);
   if (col >= 0) document.querySelectorAll(`#preview [data-k="${col}"]`).forEach((el) => el.classList.add('now'));
+  renderStream(k);
   const p = tuning.pitch(step.degree);
   const n = Math.round(p);
   pill('transport-status', `Playing · beat ${k + 1} · degree ${step.degree} · ${noteName(n)}${p !== n ? ` ${p > n ? '+' : ''}${Math.round((p - n) * 100)}¢` : ''}`, 'live');
@@ -285,6 +444,12 @@ for (const id of ['env-a', 'env-d']) {
     applySynthEnvelope();
   });
 }
+input('reverb').value = String(setup.reverb);
+input('reverb').addEventListener('input', () => {
+  setup.reverb = parseFloat(input('reverb').value) || 0;
+  saveSetup();
+  rig.synth?.setReverb(setup.reverb);
+});
 applySynthEnvelope();
 
 for (const type of ['pointerdown', 'keydown']) {
@@ -502,15 +667,8 @@ $('add-control').addEventListener('click', () =>
   addLane({ id: newLaneId(), kind: 'control', cells: cells('.......x'), op: 'reset', target: patch.lanes[0]?.id ?? '' }),
 );
 $('reset-patch').addEventListener('click', () => {
-  if (!confirm('Replace the current lanes with the starting example?')) return;
-  patch = examplePatch();
-  input('beat').value = String(patch.beatMs);
-  input('base').value = String(patch.base);
-  input('edo').value = String(patch.edo);
-  select('tuning').value = patch.tuning;
-  showBpm();
-  tuningChanged();
-  lanesChanged(true);
+  if (isModified() && !confirm(`Replace "${patch.name}" with the starting example? Unsaved changes will be lost.`)) return;
+  applyPatch(examplePatch());
 });
 
 // ───────────────────────── cycle preview ─────────────────────────
@@ -540,37 +698,88 @@ function renderPreview(): void {
     ` · degrees used: ${used.join(' ')}` +
     (shown.length < total ? ` · showing the first ${shown.length} beats` : '');
 
-  const lo = Math.min(...shown.map((s) => s.degree));
-  const hi = Math.max(...shown.map((s) => s.degree));
-  const height = (d: number) => (hi === lo ? 30 : 4 + ((d - lo) / (hi - lo)) * 56);
-  const pitchCells = shown
-    .map((s, k) => {
+  previewRange = {
+    lo: Math.min(...shown.map((s) => s.degree)),
+    hi: Math.max(...shown.map((s) => s.degree)),
+  };
+  $('preview').innerHTML = stripHtml(shown, { ...previewRange, firstBeat: 0, dataK: true });
+}
+
+/** Degree range of the cycle preview, reused by the stream so both share a vertical scale. */
+let previewRange = { lo: 0, hi: 0 };
+
+interface StripOptions {
+  lo: number;
+  hi: number;
+  /** Beat number of the first step (for tooltips). */
+  firstBeat: number;
+  /** Index of the step to highlight. */
+  now?: number;
+  /** Steps from this index on are drawn dimmed (not yet played). */
+  futureFrom?: number;
+  /** Tag columns with data-k for later highlighting (cycle preview). */
+  dataK?: boolean;
+}
+
+/** Draw steps as columns: pitch, degree, and one row per rhythm destination in use. */
+function stripHtml(steps: Step[], o: StripOptions): string {
+  const height = (d: number) => (o.hi === o.lo ? 30 : 4 + ((d - o.lo) / (o.hi - o.lo)) * 56);
+  const cls = (i: number) =>
+    'pv-cell' + (i === o.now ? ' now' : '') + (o.futureFrom !== undefined && i >= o.futureFrom ? ' future' : '');
+  const k = (i: number) => (o.dataK ? ` data-k="${i}"` : '');
+
+  const pitchCells = steps
+    .map((s, i) => {
       const p = tuning.pitch(s.degree);
-      const title = `beat ${k + 1}: degree ${s.degree} → ${noteName(Math.round(p))} (${pitchToHz(p).toFixed(1)} Hz)`;
-      return `<span class="pv-cell" data-k="${k}" title="${esc(title)}"><i class="pv-dot" style="bottom:${height(s.degree)}px"></i></span>`;
+      const title = `beat ${o.firstBeat + i + 1}: degree ${s.degree} → ${noteName(Math.round(p))} (${pitchToHz(p).toFixed(1)} Hz)`;
+      return `<span class="${cls(i)}"${k(i)} title="${esc(title)}"><i class="pv-dot" style="bottom:${height(s.degree)}px"></i></span>`;
     })
     .join('');
-  const degreeCells = shown.map((s, k) => `<span class="pv-cell" data-k="${k}">${s.degree}</span>`).join('');
+  const degreeCells = steps.map((s, i) => `<span class="${cls(i)}"${k(i)}>${s.degree}</span>`).join('');
 
   const rows = [`<div class="pv-row pv-pitch"><span class="pv-label">pitch</span>${pitchCells}</div>`];
   rows.push(`<div class="pv-row"><span class="pv-label">degree</span>${degreeCells}</div>`);
   for (const [dest, label] of DESTINATIONS) {
     const lanes = patch.lanes.filter((l) => l.kind === 'rhythm' && l.dest === dest);
     if (lanes.length === 0) continue;
-    const marks = shown
-      .map((s, k) => {
+    const marks = steps
+      .map((s, i) => {
         let mark = '';
-        s.ids.forEach((id, i) => {
-          if (!lanes.some((l) => l.id === id) || !s.on[i]) return;
-          if (s.start[i]) mark = '●';
+        s.ids.forEach((id, j) => {
+          if (!lanes.some((l) => l.id === id) || !s.on[j]) return;
+          if (s.start[j]) mark = '●';
           else if (!mark) mark = '━';
         });
-        return `<span class="pv-cell pv-mark" data-k="${k}">${mark}</span>`;
+        return `<span class="${cls(i)} pv-mark"${k(i)}>${mark}</span>`;
       })
       .join('');
     rows.push(`<div class="pv-row"><span class="pv-label">${label}</span>${marks}</div>`);
   }
-  $('preview').innerHTML = rows.join('');
+  return rows.join('');
+}
+
+// ───────────────────────── stream ─────────────────────────
+
+/** The live view: beats already heard, the one sounding now, and the next ones (dimmed). */
+function renderStream(k: number): void {
+  const past: Step[] = [];
+  for (let i = Math.max(0, k - STREAM_PAST + 1); i <= k; i++) {
+    const s = streamLog.get(i);
+    if (s) past.push(s);
+  }
+  // Upcoming: beats already generated (scheduled ahead), then a look-ahead on a copy of the engine.
+  const future: Step[] = [];
+  for (let i = k + 1; future.length < STREAM_FUTURE && streamLog.has(i); i++) future.push(streamLog.get(i)!);
+  future.push(...player.peek(STREAM_FUTURE - future.length));
+  const steps = [...past, ...future];
+  const degrees = steps.map((s) => s.degree);
+  $('stream').innerHTML = stripHtml(steps, {
+    lo: Math.min(previewRange.lo, ...degrees),
+    hi: Math.max(previewRange.hi, ...degrees),
+    firstBeat: k - past.length + 1,
+    now: past.length - 1,
+    futureFrom: past.length,
+  });
 }
 
 // ───────────────────────── init ─────────────────────────
@@ -589,3 +798,4 @@ showBpm();
 tuningChanged();
 renderLanes();
 renderPreview();
+renderPatchBar();

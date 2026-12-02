@@ -24,6 +24,21 @@
     </header>
 
     <main>
+      <section class="card patch-bar">
+        <div class="row">
+          <label>Patch <input id="patch-name" type="text" maxlength="60" spellcheck="false" /></label>
+          <span id="patch-state" class="hint"></span>
+          <button id="patch-save" class="primary">Save</button>
+          <label>Saved <select id="patch-list"></select></label>
+          <button id="patch-delete" title="Delete the selected saved patch">Delete</button>
+          <span class="spacer"></span>
+          <button id="patch-export" title="Download this patch as a file">Export</button>
+          <button id="patch-backup" title="Download all saved patches as one file">Back up all</button>
+          <button id="patch-import" title="Load patches from a file">Import</button>
+          <input id="patch-file" type="file" accept=".json,application/json" hidden />
+        </div>
+      </section>
+
       <section class="card">
         <div class="row">
           <button id="connect">Connect MIDI</button>
@@ -48,6 +63,7 @@
           </label>
           <label class="ad">A (ms) <input id="env-a" type="number" min="1" max="2000" step="1" /></label>
           <label class="ad">D (ms) <input id="env-d" type="number" min="10" max="5000" step="10" /></label>
+          <label>Reverb <input id="reverb" type="range" min="0" max="1" step="0.01" /></label>
         </div>
         <div class="row">
           <label>Beat (ms) <input id="beat" type="number" min="20" max="5000" step="5" /></label>
@@ -82,6 +98,12 @@
           <i>CLK</i>, <i>MOD</i> or <i>CC</i> jacks. <i>Tie</i> joins neighbouring on cells into one long gate. <b>Control lanes</b> act first,
           on another lane: <i>reset</i> sends it back to its first cell, <i>mute</i> silences it, <i>freeze</i> stops it moving.
         </p>
+      </section>
+
+      <section class="card">
+        <h2>Stream</h2>
+        <p class="hint">What is playing: the last 32 beats, the current one highlighted, and the next 16 dimmed. Edits show up as you make them.</p>
+        <div class="preview-wrap"><div id="stream" class="preview"><span class="hint stream-empty">Press Play to follow the stream.</span></div></div>
       </section>
 
       <section class="card">

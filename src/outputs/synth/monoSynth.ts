@@ -35,6 +35,8 @@ export interface SynthEnvelope {
 }
 
 const PEAK = 0.9;
+/** Wet level at reverb amount 1 (the convolver normalises its impulse, so this sets the balance). */
+const REVERB_LEVEL = 1.2;
 
 /**
  * A small monophonic subtractive synth for auditioning without hardware:
@@ -67,6 +69,7 @@ export class MonoSynth implements Sink, MonoVoice {
   private clickBuffer: AudioBuffer;
   private pendingClicks = new Set<AudioBufferSourceNode>();
   private meter: AnalyserNode;
+  private wet: GainNode;
   private meterData = new Float32Array(1024);
 
   constructor(ctx = new AudioContext({ latencyHint: 'interactive' })) {
@@ -75,6 +78,9 @@ export class MonoSynth implements Sink, MonoVoice {
     this.master.connect(ctx.destination);
     this.meter = new AnalyserNode(ctx, { fftSize: 1024 });
     this.master.connect(this.meter);
+    // Reverb send: convolution with a generated impulse (decaying noise). Silent until setReverb().
+    this.wet = new GainNode(ctx, { gain: 0 });
+    this.master.connect(new ConvolverNode(ctx, { buffer: makeImpulse(ctx, 2.4) })).connect(this.wet).connect(ctx.destination);
     this.vca = new GainNode(ctx, { gain: 0 });
     this.vca.connect(this.master);
     this.filter = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: this.params.cutoff, Q: this.params.resonance });
@@ -130,6 +136,11 @@ export class MonoSynth implements Sink, MonoVoice {
   setVolume(v: number): void {
     this.params.volume = v;
     this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
+  /** Reverb amount, 0 (dry) to 1. */
+  setReverb(amount: number): void {
+    this.wet.gain.setTargetAtTime(Math.min(1, Math.max(0, amount)) * REVERB_LEVEL, this.ctx.currentTime, 0.05);
   }
 
   setFilter(cutoff: number, resonance: number): void {
@@ -274,6 +285,24 @@ function hold(param: AudioParam, t: number): void {
     param.cancelScheduledValues(t);
     param.setValueAtTime(param.value, t);
   }
+}
+
+/**
+ * A plain room-like impulse response: stereo noise, lightly low-passed, fading out over `seconds`.
+ * The two channels get different noise, which gives the reverb its width.
+ */
+function makeImpulse(ctx: BaseAudioContext, seconds: number): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * seconds);
+  const buffer = ctx.createBuffer(2, length, ctx.sampleRate);
+  for (let ch = 0; ch < 2; ch++) {
+    const data = buffer.getChannelData(ch);
+    let smooth = 0;
+    for (let i = 0; i < length; i++) {
+      smooth = smooth * 0.55 + (Math.random() * 2 - 1) * 0.45;
+      data[i] = smooth * Math.pow(1 - i / length, 2.5);
+    }
+  }
+  return buffer;
 }
 
 function makeClick(ctx: BaseAudioContext): AudioBuffer {
