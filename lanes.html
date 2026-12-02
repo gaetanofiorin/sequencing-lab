@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sequencing Lab · Lanes</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%228%22 width=%223%22 height=%227%22 fill=%22%23e8a33d%22/%3E%3Crect x=%226%22 y=%224%22 width=%223%22 height=%2211%22 fill=%22%23e8a33d%22/%3E%3Crect x=%2211%22 y=%221%22 width=%223%22 height=%2214%22 fill=%22%23e8a33d%22/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/pages/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="title"><a href="./">Sequencing Lab</a> <span class="dim">/</span> Lanes <span id="build" class="build"></span></div>
+      <div class="status">
+        <span id="midi-status" class="pill">MIDI: not connected</span>
+        <span id="audio-status" class="pill">Synth: starts on first click</span>
+        <span id="transport-status" class="pill">Stopped</span>
+      </div>
+      <div class="actions">
+        <button id="play" class="primary" title="Space">Play</button>
+        <button id="stop" title="Esc">Stop</button>
+        <button id="panic" class="danger">Panic</button>
+      </div>
+      <div id="message" class="message" hidden></div>
+    </header>
+
+    <main>
+      <section class="card">
+        <div class="row">
+          <button id="connect">Connect MIDI</button>
+          <label>Port <select id="port"><option value="">— none —</option></select></label>
+          <label>Voice
+            <select id="voice">
+              <option value="u">MIDI 1U · synth 1</option>
+              <option value="m">Mother-32</option>
+              <option value="none">No hardware</option>
+            </select>
+          </label>
+          <label class="check"><input id="monitor" type="checkbox" checked /> Internal synth</label>
+        </div>
+        <div class="row">
+          <label>Beat (ms) <input id="beat" type="number" min="20" max="5000" step="5" /></label>
+          <span class="readout" id="bpm"></span>
+          <label>Base note <input id="base" type="number" min="0" max="127" step="1" /></label>
+          <label>Tuning
+            <select id="tuning"></select>
+          </label>
+          <label id="edo-wrap">divisions <input id="edo" type="number" min="1" max="96" step="1" /></label>
+          <label id="scl-wrap" hidden>file <input id="scl" type="file" accept=".scl,.txt" /></label>
+          <span class="readout" id="tuning-name"></span>
+        </div>
+        <p class="hint">
+          Channels, pitch-bend ranges and calibration come from the <a href="./test.html">test bench</a>.
+          CLK, MOD and CC always go to the MIDI 1U; the voice goes where you choose above.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Lanes</h2>
+        <div id="lanes" class="lanes"></div>
+        <div class="row">
+          <button id="add-pitch">+ Pitch lane</button>
+          <button id="add-rhythm">+ Rhythm lane</button>
+          <button id="add-control">+ Control lane</button>
+          <button id="reset-patch" class="subtle">Start from the example</button>
+        </div>
+        <p class="look">
+          Every beat, each lane moves one cell; click cells to switch them on. <b>Pitch lanes</b> act on the interval from the base note,
+          top to bottom, so order matters (↑↓). Values are scale degrees of the chosen tuning. <b>Rhythm lanes</b> fire triggers: to the
+          <i>voice gate</i> (articulates the notes; with none, the voice is one continuous legato line), or to the MIDI 1U's
+          <i>CLK</i>, <i>MOD</i> or <i>CC</i> jacks. <i>Tie</i> joins neighbouring on cells into one long gate. <b>Control lanes</b> act first,
+          on another lane: <i>reset</i> sends it back to its first cell, <i>mute</i> silences it, <i>freeze</i> stops it moving.
+        </p>
+      </section>
+
+      <section class="card">
+        <h2>Cycle</h2>
+        <p class="readout" id="cycle-info"></p>
+        <div class="preview-wrap"><div id="preview" class="preview"></div></div>
+      </section>
+    </main>
+
+    <script type="module" src="/src/pages/lanes.ts"></script>
+  </body>
+</html>

@@ -2,11 +2,13 @@
 
 A laboratory for monophonic sequencing ideas. It outputs to an Intellijel MIDI 1U (in a Palette case) and a Moog Mother-32, with an internal synth for working away from the hardware.
 
+Online: https://gaetanofiorin.github.io/sequencing-lab/
+
 ## Running
 
 ```sh
 npm install
-npm run dev        # then open http://localhost:5173/test.html in Chrome or Edge
+npm run dev        # then open http://localhost:5173/ in Chrome or Edge
 npm test           # unit tests
 npm run typecheck
 ```
@@ -32,7 +34,13 @@ src/
     monoLine.ts    notes → attack / slide (legato) / release for a mono voice
     midi/          Web MIDI port, mono voice with pitch-bend microtuning
     synth/         internal Web Audio mono synth (plus clicks for pulses)
+  lanes/
+    engine.ts      lanes: looping cells → pitch, rhythm and control actions
+    player.ts      plays the engine as a Pattern (voice, CLK, MOD, CC)
+  app/
+    rig.ts         MIDI port + voices + synth, configured from the test bench
   pages/
+    lanes.ts       the Lanes page (lanes.html)
     testBench.ts   the hardware test bench (test.html)
 docs/
   midi-1u.md       what the MIDI 1U does, from its manual, and what we still need to test

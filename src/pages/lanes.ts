@@ -1,0 +1,539 @@
+/**
+ * Lanes page: build a sequence by stacking looping lanes, hear it, see its whole cycle.
+ */
+import { Rig } from '../app/rig';
+import { now } from '../core/clock';
+import { pitchToHz } from '../core/events';
+import { Transport } from '../core/transport';
+import { findCycle, LanesEngine, type CycleInfo, type Destination, type Lane, type Step } from '../lanes/engine';
+import { LanesPlayer } from '../lanes/player';
+import { noteName } from '../outputs/midi/midiOut';
+import type { Sink } from '../outputs/sink';
+import { SplitSink } from '../outputs/splitSink';
+import { TUNING_PRESETS } from '../tuning/presets';
+import { scalaTuning } from '../tuning/scala';
+import { edo, type Tuning } from '../tuning/tuning';
+
+// ───────────────────────── DOM helpers ─────────────────────────
+
+const $ = <T extends HTMLElement = HTMLElement>(id: string) => {
+  const el = document.getElementById(id);
+  if (!el) throw new Error(`#${id} missing`);
+  return el as T;
+};
+const input = (id: string) => $<HTMLInputElement>(id);
+const select = (id: string) => $<HTMLSelectElement>(id);
+const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
+
+let messageTimer = 0;
+function message(text: string): void {
+  const el = $('message');
+  el.textContent = text;
+  el.hidden = false;
+  clearTimeout(messageTimer);
+  messageTimer = window.setTimeout(() => (el.hidden = true), 6000);
+}
+
+function pill(id: string, text: string, state: '' | 'ok' | 'bad' | 'live' = ''): void {
+  const el = $(id);
+  el.textContent = text;
+  el.className = `pill ${state}`;
+}
+
+// ───────────────────────── patch (saved in the browser) ─────────────────────────
+
+interface Patch {
+  beatMs: number;
+  base: number;
+  /** 'edo', a preset id, or 'scala' */
+  tuning: string;
+  edo: number;
+  scala: { name: string; text: string } | null;
+  lanes: Lane[];
+}
+
+const PATCH_KEY = 'sequencing-lab.lanes';
+const SETUP_KEY = 'sequencing-lab.lanes-setup';
+const cells = (s: string) => [...s].map((c) => c === 'x');
+
+function examplePatch(): Patch {
+  return {
+    beatMs: 250,
+    base: 60,
+    tuning: 'edo',
+    edo: 12,
+    scala: null,
+    lanes: [
+      { id: 'A', kind: 'pitch', cells: cells('x...'), op: 'add', value: 3 },
+      { id: 'B', kind: 'pitch', cells: cells('xx...'), op: 'add', value: 7 },
+      { id: 'C', kind: 'rhythm', cells: cells('x..x..x.'), dest: 'gate', tie: false },
+    ],
+  };
+}
+
+function loadPatch(): Patch {
+  try {
+    const p = JSON.parse(localStorage.getItem(PATCH_KEY) ?? 'null');
+    if (p && Array.isArray(p.lanes)) return { ...examplePatch(), ...p };
+  } catch {
+    /* fall through */
+  }
+  return examplePatch();
+}
+
+let patch = loadPatch();
+const setup: { voice: string; monitor: boolean } = { voice: 'u', monitor: true, ...JSON.parse(localStorage.getItem(SETUP_KEY) ?? '{}') };
+
+function savePatch(): void {
+  localStorage.setItem(PATCH_KEY, JSON.stringify(patch));
+}
+
+function newLaneId(): string {
+  const used = new Set(patch.lanes.map((l) => l.id));
+  for (const c of 'ABCDEFGHIJKLMNOPQRSTUVWXYZ') if (!used.has(c)) return c;
+  let i = 27;
+  while (used.has(`L${i}`)) i++;
+  return `L${i}`;
+}
+
+// ───────────────────────── tuning ─────────────────────────
+
+let tuning: Tuning = buildTuning();
+
+function buildTuning(): Tuning {
+  if (patch.tuning === 'scala' && patch.scala) {
+    try {
+      return scalaTuning(patch.scala.text, patch.base, patch.scala.name);
+    } catch {
+      /* fall back below */
+    }
+  }
+  const preset = TUNING_PRESETS.find((p) => p.id === patch.tuning);
+  if (preset) return preset.make(patch.base);
+  return edo(Math.max(1, Math.round(patch.edo)), patch.base);
+}
+
+function tuningChanged(): void {
+  tuning = buildTuning();
+  $('edo-wrap').hidden = patch.tuning !== 'edo';
+  $('scl-wrap').hidden = patch.tuning !== 'scala';
+  $('tuning-name').textContent = `${tuning.name} · ${tuning.size} degrees per ${+tuning.period.toFixed(2)}¢`;
+  savePatch();
+  renderPreview();
+}
+
+// ───────────────────────── engine, player, outputs ─────────────────────────
+
+const engine = new LanesEngine(patch.lanes);
+const player = new LanesPlayer(engine, () => patch.lanes, {
+  beat: () => patch.beatMs / 1000,
+  pitch: (degree) => tuning.pitch(degree),
+});
+const transport = new Transport();
+const rig = new Rig();
+
+function voiceSink(): Sink | null {
+  return setup.voice === 'u' ? rig.midi1u : setup.voice === 'm' ? rig.mother32 : null;
+}
+
+async function play(): Promise<void> {
+  await rig.ensureAudio();
+  transport.stop();
+  const voice = voiceSink();
+  const synth = setup.monitor && rig.audioRunning ? rig.synth : null;
+  const jacks = rig.midi1u; // CLK, MOD and CC are MIDI 1U jacks
+  if (!voice && !synth && !jacks) {
+    message('Nothing to play on: connect MIDI, or tick Internal synth.');
+    return;
+  }
+  const split = new SplitSink(
+    (ev) => (ev.kind === 'note' ? [voice, synth] : ev.kind === 'pulse' ? [jacks, synth] : ev.kind === 'control' ? [jacks] : []),
+    [voice, synth, jacks],
+  );
+  player.rewind();
+  transport.play([{ pattern: player, sinks: [split] }]);
+  pill('transport-status', 'Playing', 'live');
+}
+
+function stop(): void {
+  transport.stop();
+}
+
+const cues = new Set<number>();
+
+transport.onStop = () => {
+  cues.forEach(clearTimeout);
+  cues.clear();
+  document.querySelectorAll('.now').forEach((el) => el.classList.remove('now'));
+  // Leave MOD/CC gates low.
+  const usesJack = (d: Destination) => patch.lanes.some((l) => l.kind === 'rhythm' && l.dest === d);
+  const t = now() + transport.lookahead;
+  if (usesJack('mod')) rig.midi1u?.sendControl(t, 1, 0);
+  if (usesJack('cc')) rig.midi1u?.sendControl(t, 2, 0);
+  pill('transport-status', 'Stopped');
+};
+
+player.onStep = (k, time, step) => {
+  const id = window.setTimeout(() => {
+    cues.delete(id);
+    showStep(k, step);
+  }, (transport.origin + time - now()) * 1000);
+  cues.add(id);
+};
+
+function showStep(k: number, step: Step): void {
+  document.querySelectorAll('.now').forEach((el) => el.classList.remove('now'));
+  step.ids.forEach((id, i) => {
+    document.querySelector(`.lane[data-id="${id}"] .cell[data-cell="${step.cell[i]}"]`)?.classList.add('now');
+  });
+  const col = previewIndex(k);
+  if (col >= 0) document.querySelectorAll(`#preview [data-k="${col}"]`).forEach((el) => el.classList.add('now'));
+  const p = tuning.pitch(step.degree);
+  const n = Math.round(p);
+  pill('transport-status', `Playing · beat ${k + 1} · degree ${step.degree} · ${noteName(n)}${p !== n ? ` ${p > n ? '+' : ''}${Math.round((p - n) * 100)}¢` : ''}`, 'live');
+}
+
+// ───────────────────────── setup controls ─────────────────────────
+
+rig.onChange = () => {
+  const sel = select('port');
+  const outputs = rig.outputs();
+  sel.replaceChildren(new Option('— none —', ''), ...outputs.map((o) => new Option(o.name ?? o.id, o.id)));
+  sel.value = rig.out?.port.id ?? '';
+  if (rig.out) pill('midi-status', `MIDI: ${rig.out.name}`, 'ok');
+  else pill('midi-status', rig.access ? 'MIDI: no port' : 'MIDI: not connected', rig.access ? 'bad' : '');
+  if (rig.synth) pill('audio-status', rig.audioRunning ? 'Synth: on' : 'Synth: blocked, click Play', rig.audioRunning ? 'ok' : 'bad');
+};
+
+$('connect').addEventListener('click', async () => {
+  try {
+    await rig.connect();
+  } catch (err) {
+    message(err instanceof Error ? err.message : String(err));
+  }
+});
+
+select('port').addEventListener('change', async () => {
+  const wasPlaying = transport.running;
+  stop();
+  try {
+    await rig.openPort(select('port').value);
+  } catch {
+    message('Could not open the port. Is another program (or the test bench in another tab) using it?');
+  }
+  if (wasPlaying) void play();
+});
+
+select('voice').value = setup.voice;
+input('monitor').checked = setup.monitor;
+for (const id of ['voice', 'monitor']) {
+  $(id).addEventListener('change', () => {
+    setup.voice = select('voice').value;
+    setup.monitor = input('monitor').checked;
+    localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+    if (transport.running) void play();
+  });
+}
+
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, () => void rig.ensureAudio(), { capture: true, once: true });
+}
+
+input('beat').value = String(patch.beatMs);
+input('base').value = String(patch.base);
+input('edo').value = String(patch.edo);
+select('tuning').replaceChildren(
+  new Option('Equal divisions', 'edo'),
+  ...TUNING_PRESETS.map((p) => new Option(p.name, p.id)),
+  new Option('Scala file…', 'scala'),
+);
+select('tuning').value = patch.tuning;
+
+function showBpm(): void {
+  $('bpm').textContent = `${+(60000 / patch.beatMs).toFixed(1)} beats/min`;
+}
+
+input('beat').addEventListener('change', () => {
+  patch.beatMs = Math.min(5000, Math.max(20, parseFloat(input('beat').value) || 250));
+  input('beat').value = String(patch.beatMs);
+  showBpm();
+  savePatch();
+  renderPreview();
+});
+input('base').addEventListener('change', () => {
+  patch.base = Math.min(127, Math.max(0, parseFloat(input('base').value) || 60));
+  tuningChanged();
+});
+select('tuning').addEventListener('change', () => {
+  patch.tuning = select('tuning').value;
+  if (patch.tuning === 'scala' && !patch.scala) input('scl').click();
+  tuningChanged();
+});
+input('edo').addEventListener('change', () => {
+  patch.edo = Math.min(96, Math.max(1, Math.round(parseFloat(input('edo').value) || 12)));
+  input('edo').value = String(patch.edo);
+  tuningChanged();
+});
+input('scl').addEventListener('change', async () => {
+  const file = input('scl').files?.[0];
+  if (!file) return;
+  const text = await file.text();
+  try {
+    scalaTuning(text);
+  } catch (err) {
+    message(`${file.name}: ${err instanceof Error ? err.message : err}`);
+    return;
+  }
+  patch.scala = { name: file.name.replace(/\.(scl|txt)$/i, ''), text };
+  tuningChanged();
+});
+
+$('play').addEventListener('click', () => void play());
+$('stop').addEventListener('click', stop);
+$('panic').addEventListener('click', () => {
+  stop();
+  rig.panic();
+});
+document.addEventListener('keydown', (e) => {
+  const tag = (e.target as HTMLElement).tagName;
+  if (e.key === 'Escape') stop();
+  if (e.key === ' ' && tag !== 'INPUT' && tag !== 'SELECT' && tag !== 'TEXTAREA') {
+    e.preventDefault();
+    if (transport.running) stop();
+    else void play();
+  }
+});
+
+// ───────────────────────── lanes ─────────────────────────
+
+const PITCH_OPS: [string, string][] = [
+  ['add', 'add'],
+  ['mul', 'multiply by'],
+  ['set', 'set to'],
+  ['wrap', 'wrap into'],
+  ['atMost', 'at most'],
+  ['atLeast', 'at least'],
+];
+const DESTINATIONS: [string, string][] = [
+  ['gate', 'voice gate'],
+  ['clk', 'CLK'],
+  ['mod', 'MOD'],
+  ['cc', 'CC'],
+];
+const CONTROL_OPS: [string, string][] = [
+  ['reset', 'reset'],
+  ['mute', 'mute'],
+  ['freeze', 'freeze'],
+];
+
+function options(list: [string, string][], value: string): string {
+  return list.map(([v, label]) => `<option value="${v}"${v === value ? ' selected' : ''}>${esc(label)}</option>`).join('');
+}
+
+function actionHtml(lane: Lane): string {
+  switch (lane.kind) {
+    case 'pitch':
+      return `<select data-field="op">${options(PITCH_OPS, lane.op)}</select>
+        <input data-field="value" type="number" step="any" value="${lane.value}" />`;
+    case 'rhythm':
+      return `→ <select data-field="dest">${options(DESTINATIONS, lane.dest)}</select>
+        <label class="check"><input data-field="tie" type="checkbox"${lane.tie ? ' checked' : ''} /> tie</label>`;
+    case 'control': {
+      const targets = patch.lanes.filter((l) => l.id !== lane.id).map((l): [string, string] => [l.id, `lane ${l.id}`]);
+      const missing = !targets.some(([id]) => id === lane.target);
+      return `<select data-field="op">${options(CONTROL_OPS, lane.op)}</select>
+        <select data-field="target">${missing ? '<option value="" selected>— pick a lane —</option>' : ''}${options(targets, lane.target)}</select>`;
+    }
+  }
+}
+
+function renderLanes(): void {
+  $('lanes').innerHTML = patch.lanes
+    .map(
+      (lane) => `<div class="lane kind-${lane.kind}" data-id="${esc(lane.id)}">
+        <span class="lane-name" title="${lane.kind} lane">${esc(lane.id)}</span>
+        <span class="lane-len"><button data-act="shorter" title="Remove the last cell">−</button><span>${lane.cells.length}</span><button data-act="longer" title="Add a cell">+</button></span>
+        <span class="cells">${lane.cells
+          .map((on, c) => `<button class="cell${on ? ' on' : ''}" data-cell="${c}" title="cell ${c + 1}"></button>`)
+          .join('')}</span>
+        <span class="lane-action">${actionHtml(lane)}</span>
+        <span class="lane-tools"><button data-act="up" title="Move up">↑</button><button data-act="down" title="Move down">↓</button><button data-act="delete" title="Delete lane">✕</button></span>
+      </div>`,
+    )
+    .join('');
+}
+
+/** After any edit: save, update the engine live, redraw. */
+function lanesChanged(redrawLanes: boolean): void {
+  savePatch();
+  engine.setLanes(patch.lanes);
+  if (redrawLanes) renderLanes();
+  renderPreview();
+}
+
+function laneFor(el: Element): { lane: Lane; index: number } | null {
+  const id = el.closest<HTMLElement>('.lane')?.dataset.id;
+  const index = patch.lanes.findIndex((l) => l.id === id);
+  return index < 0 ? null : { lane: patch.lanes[index], index };
+}
+
+$('lanes').addEventListener('mousedown', (e) => {
+  // keep focus off cell buttons, so Space stays play/stop
+  if ((e.target as HTMLElement).classList.contains('cell')) e.preventDefault();
+});
+
+$('lanes').addEventListener('click', (e) => {
+  const button = (e.target as HTMLElement).closest('button');
+  if (!button) return;
+  const found = laneFor(button);
+  if (!found) return;
+  const { lane, index } = found;
+  if (button.dataset.cell !== undefined) {
+    const c = Number(button.dataset.cell);
+    lane.cells[c] = !lane.cells[c];
+    button.classList.toggle('on', lane.cells[c]);
+    return lanesChanged(false);
+  }
+  const lanes = [...patch.lanes];
+  switch (button.dataset.act) {
+    case 'shorter':
+      if (lane.cells.length > 1) lane.cells.pop();
+      break;
+    case 'longer':
+      if (lane.cells.length < 64) lane.cells.push(false);
+      break;
+    case 'up':
+      if (index > 0) [lanes[index - 1], lanes[index]] = [lanes[index], lanes[index - 1]];
+      break;
+    case 'down':
+      if (index < lanes.length - 1) [lanes[index + 1], lanes[index]] = [lanes[index], lanes[index + 1]];
+      break;
+    case 'delete':
+      lanes.splice(index, 1);
+      break;
+    default:
+      return;
+  }
+  patch.lanes = lanes;
+  lanesChanged(true);
+});
+
+$('lanes').addEventListener('change', (e) => {
+  const field = e.target as HTMLInputElement | HTMLSelectElement;
+  const found = laneFor(field);
+  const name = field.dataset.field;
+  if (!found || !name) return;
+  const lane = found.lane as Record<string, unknown>;
+  if (name === 'value') {
+    const v = parseFloat(field.value);
+    lane.value = Number.isFinite(v) ? v : 0;
+  } else if (name === 'tie') {
+    lane.tie = (field as HTMLInputElement).checked;
+  } else {
+    lane[name] = field.value;
+  }
+  lanesChanged(false);
+});
+
+function addLane(lane: Lane): void {
+  patch.lanes = [...patch.lanes, lane];
+  lanesChanged(true);
+}
+
+$('add-pitch').addEventListener('click', () =>
+  addLane({ id: newLaneId(), kind: 'pitch', cells: cells('x...'), op: 'add', value: 1 }),
+);
+$('add-rhythm').addEventListener('click', () =>
+  addLane({ id: newLaneId(), kind: 'rhythm', cells: cells('x.'), dest: 'gate', tie: false }),
+);
+$('add-control').addEventListener('click', () =>
+  addLane({ id: newLaneId(), kind: 'control', cells: cells('.......x'), op: 'reset', target: patch.lanes[0]?.id ?? '' }),
+);
+$('reset-patch').addEventListener('click', () => {
+  if (!confirm('Replace the current lanes with the starting example?')) return;
+  patch = examplePatch();
+  input('beat').value = String(patch.beatMs);
+  input('base').value = String(patch.base);
+  input('edo').value = String(patch.edo);
+  select('tuning').value = patch.tuning;
+  showBpm();
+  tuningChanged();
+  lanesChanged(true);
+});
+
+// ───────────────────────── cycle preview ─────────────────────────
+
+const PREVIEW_MAX = 128;
+let cycle: CycleInfo = findCycle(patch.lanes);
+
+function previewIndex(k: number): number {
+  if (cycle.length === null) return k < PREVIEW_MAX ? k : -1;
+  const i = k < cycle.leadIn ? k : cycle.leadIn + ((k - cycle.leadIn) % cycle.length);
+  return i < PREVIEW_MAX ? i : -1;
+}
+
+function renderPreview(): void {
+  cycle = findCycle(patch.lanes);
+  const total = cycle.length === null ? cycle.steps.length : cycle.leadIn + cycle.length;
+  const steps = cycle.steps.slice(0, total);
+  const shown = steps.slice(0, PREVIEW_MAX);
+  const used = [...new Set(steps.map((s) => s.degree))].sort((a, b) => a - b);
+
+  const seconds = cycle.length === null ? null : (cycle.length * patch.beatMs) / 1000;
+  $('cycle-info').textContent =
+    (cycle.length === null
+      ? 'Cycle: longer than 4096 beats'
+      : `Cycle: ${cycle.length} beats (${seconds! < 60 ? `${+seconds!.toFixed(1)} s` : `${Math.floor(seconds! / 60)} min ${Math.round(seconds! % 60)} s`})`) +
+    (cycle.leadIn ? ` after a ${cycle.leadIn}-beat lead-in` : '') +
+    ` · degrees used: ${used.join(' ')}` +
+    (shown.length < total ? ` · showing the first ${shown.length} beats` : '');
+
+  const lo = Math.min(...shown.map((s) => s.degree));
+  const hi = Math.max(...shown.map((s) => s.degree));
+  const height = (d: number) => (hi === lo ? 30 : 4 + ((d - lo) / (hi - lo)) * 56);
+  const pitchCells = shown
+    .map((s, k) => {
+      const p = tuning.pitch(s.degree);
+      const title = `beat ${k + 1}: degree ${s.degree} → ${noteName(Math.round(p))} (${pitchToHz(p).toFixed(1)} Hz)`;
+      return `<span class="pv-cell" data-k="${k}" title="${esc(title)}"><i class="pv-dot" style="bottom:${height(s.degree)}px"></i></span>`;
+    })
+    .join('');
+  const degreeCells = shown.map((s, k) => `<span class="pv-cell" data-k="${k}">${s.degree}</span>`).join('');
+
+  const rows = [`<div class="pv-row pv-pitch"><span class="pv-label">pitch</span>${pitchCells}</div>`];
+  rows.push(`<div class="pv-row"><span class="pv-label">degree</span>${degreeCells}</div>`);
+  for (const [dest, label] of DESTINATIONS) {
+    const lanes = patch.lanes.filter((l) => l.kind === 'rhythm' && l.dest === dest);
+    if (lanes.length === 0) continue;
+    const marks = shown
+      .map((s, k) => {
+        let mark = '';
+        s.ids.forEach((id, i) => {
+          if (!lanes.some((l) => l.id === id) || !s.on[i]) return;
+          if (s.start[i]) mark = '●';
+          else if (!mark) mark = '━';
+        });
+        return `<span class="pv-cell pv-mark" data-k="${k}">${mark}</span>`;
+      })
+      .join('');
+    rows.push(`<div class="pv-row"><span class="pv-label">${label}</span>${marks}</div>`);
+  }
+  $('preview').innerHTML = rows.join('');
+}
+
+// ───────────────────────── init ─────────────────────────
+
+$('build').textContent = __BUILD__;
+
+// Reconnect MIDI by itself when the browser already has permission (no prompt needed).
+navigator.permissions
+  ?.query({ name: 'midi' as PermissionName })
+  .then((p) => {
+    if (p.state === 'granted') void rig.connect().catch(() => {});
+  })
+  .catch(() => {});
+
+showBpm();
+tuningChanged();
+renderLanes();
+renderPreview();

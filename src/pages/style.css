@@ -13,6 +13,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 body { margin: 0; background: var(--bg); color: var(--text); }
 a { color: var(--accent); }
 .dim { color: var(--dim); }
@@ -92,3 +93,42 @@ code { font-family: var(--mono); font-size: 12px; color: var(--text); }
 .landing h1 { font-size: 26px; margin-bottom: 4px; }
 .landing ul { padding-left: 18px; }
 .build { margin-left: 8px; font: 11px var(--mono); color: var(--dim); font-weight: normal; }
+
+/* ───── Lanes page ───── */
+.lanes { display: grid; gap: 6px; margin: 8px 0; }
+.lane {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; background: #181b20;
+}
+.lane-name {
+  width: 26px; height: 26px; flex: none; display: grid; place-items: center;
+  border-radius: 4px; font-weight: 600; color: #111; font-size: 13px;
+}
+.kind-pitch { --lane: var(--accent); }
+.kind-rhythm { --lane: #6fb3e0; }
+.kind-control { --lane: #b58be0; }
+.lane-name { background: var(--lane); }
+.lane-len { display: inline-flex; align-items: center; gap: 4px; font: 12px var(--mono); color: var(--dim); }
+.lane-len span { width: 2.5ch; text-align: center; }
+.lane-len button, .lane-tools button { padding: 1px 7px; }
+.cells { display: flex; flex-wrap: wrap; gap: 3px; flex: 0 1 auto; min-width: 0; }
+.cell { width: 20px; height: 20px; padding: 0; border-radius: 3px; background: #23272e; border: 1px solid #343a44; }
+.cell:hover { border-color: var(--dim); }
+.cell.on { background: var(--lane); border-color: var(--lane); }
+.cell.now { outline: 2px solid var(--text); outline-offset: 1px; }
+.lane-action { display: inline-flex; gap: 6px; align-items: center; color: var(--dim); }
+.lane-action input[type='number'] { width: 64px; }
+.lane-tools { display: inline-flex; gap: 4px; margin-left: auto; }
+button.subtle { border-color: transparent; color: var(--dim); }
+
+.preview-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; padding: 6px 0; background: #15171b; }
+.preview { display: grid; gap: 2px; width: max-content; padding-right: 8px; }
+.pv-row { display: flex; align-items: stretch; }
+.pv-label { width: 76px; flex: none; font: 11px var(--mono); color: var(--dim); padding-left: 8px; align-self: center; }
+.pv-cell { width: 20px; flex: none; text-align: center; font: 10px/16px var(--mono); color: var(--dim); }
+.pv-pitch .pv-cell { height: 68px; position: relative; border-left: 1px solid #22262c; }
+.pv-dot { position: absolute; left: 3px; right: 3px; height: 5px; border-radius: 2px; background: var(--accent); }
+.pv-mark { color: #6fb3e0; }
+.pv-cell.now { background: color-mix(in srgb, var(--accent) 22%, transparent); color: var(--text); }
+/* Grid items default to min-width: auto, which lets wide content (the cycle preview) stretch the page. */
+main > .card { min-width: 0; }
