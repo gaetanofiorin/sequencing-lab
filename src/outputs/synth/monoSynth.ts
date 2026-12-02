@@ -1,0 +1,199 @@
+import { now } from '../../core/clock';
+import { pitchToHz, type Pitch, type SeqEvent } from '../../core/events';
+import { MonoLine, type MonoVoice } from '../monoLine';
+import type { Sink } from '../sink';
+
+export interface SynthParams {
+  /** Envelope times in seconds, sustain 0..1 */
+  attack: number;
+  decay: number;
+  sustain: number;
+  release: number;
+  /** Filter base cutoff (Hz), envelope depth (Hz), resonance (Q) */
+  cutoff: number;
+  envAmount: number;
+  resonance: number;
+  /** Legato glide time (s) */
+  glide: number;
+  /** Master level 0..1 */
+  volume: number;
+}
+
+const PEAK = 0.5;
+
+/**
+ * A small monophonic subtractive synth for auditioning without hardware:
+ * saw + sub-octave square → resonant low-pass → amp envelope. Bare pulses play as clicks,
+ * so rhythm lines can be heard too. Frequencies are computed straight from pitch, so any
+ * tuning is exact here.
+ */
+export class MonoSynth implements Sink, MonoVoice {
+  readonly ctx: AudioContext;
+  params: SynthParams = {
+    attack: 0.005,
+    decay: 0.3,
+    sustain: 0.6,
+    release: 0.25,
+    cutoff: 500,
+    envAmount: 3000,
+    resonance: 5,
+    glide: 0.04,
+    volume: 0.5,
+  };
+  /** Extra delay (ms) to line the synth up with hardware. */
+  latencyMs = 0;
+
+  private line = new MonoLine(this);
+  private oscs: OscillatorNode[];
+  private filter: BiquadFilterNode;
+  private vca: GainNode;
+  private master: GainNode;
+  private clickBuffer: AudioBuffer;
+  private pendingClicks = new Set<AudioBufferSourceNode>();
+
+  constructor(ctx = new AudioContext({ latencyHint: 'interactive' })) {
+    this.ctx = ctx;
+    this.master = new GainNode(ctx, { gain: this.params.volume });
+    this.master.connect(ctx.destination);
+    this.vca = new GainNode(ctx, { gain: 0 });
+    this.vca.connect(this.master);
+    this.filter = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: this.params.cutoff, Q: this.params.resonance });
+    this.filter.connect(this.vca);
+
+    const saw = new OscillatorNode(ctx, { type: 'sawtooth', frequency: 220 });
+    const sub = new OscillatorNode(ctx, { type: 'square', frequency: 220, detune: -1200 });
+    saw.connect(new GainNode(ctx, { gain: 0.6 })).connect(this.filter);
+    sub.connect(new GainNode(ctx, { gain: 0.3 })).connect(this.filter);
+    saw.start();
+    sub.start();
+    this.oscs = [saw, sub];
+
+    this.clickBuffer = makeClick(ctx);
+  }
+
+  /** Browsers only start audio after a user gesture: call this from a click handler. */
+  async resume(): Promise<void> {
+    await this.ctx.resume();
+  }
+
+  setVolume(v: number): void {
+    this.params.volume = v;
+    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
+  setFilter(cutoff: number, resonance: number): void {
+    this.params.cutoff = cutoff;
+    this.params.resonance = resonance;
+    this.filter.Q.setTargetAtTime(resonance, this.ctx.currentTime, 0.02);
+  }
+
+  // --- Sink ---
+
+  handle(ev: SeqEvent): void {
+    switch (ev.kind) {
+      case 'note':
+        this.line.note(ev.time, ev.duration, ev.pitch, ev.velocity);
+        break;
+      case 'pulse':
+        this.click(ev.time);
+        break;
+      default:
+        break; // controls and raw MIDI have no meaning here (yet)
+    }
+  }
+
+  flush(until: number): void {
+    this.line.flush(until);
+  }
+
+  stop(): void {
+    // Unlike MIDI, Web Audio can cancel what is already scheduled: silence right away.
+    const t = this.ctx.currentTime;
+    for (const p of [this.vca.gain, this.filter.frequency, ...this.oscs.map((o) => o.frequency)]) hold(p, t);
+    this.vca.gain.setTargetAtTime(0, t, 0.01);
+    this.filter.frequency.setTargetAtTime(this.params.cutoff, t, 0.05);
+    for (const c of this.pendingClicks) c.stop();
+    this.pendingClicks.clear();
+    this.line.reset();
+  }
+
+  // --- MonoVoice ---
+
+  attack(time: number, pitch: Pitch, velocity: number): void {
+    const t = this.toCtx(time);
+    const p = this.params;
+    for (const osc of this.oscs) {
+      hold(osc.frequency, t);
+      osc.frequency.setValueAtTime(pitchToHz(pitch), t);
+    }
+    const level = PEAK * velocity;
+    const gain = this.vca.gain;
+    hold(gain, t);
+    gain.linearRampToValueAtTime(level, t + p.attack);
+    gain.setTargetAtTime(level * p.sustain, t + p.attack, p.decay / 3);
+
+    const fc = this.filter.frequency;
+    hold(fc, t);
+    fc.linearRampToValueAtTime(p.cutoff + p.envAmount * velocity, t + p.attack);
+    fc.setTargetAtTime(p.cutoff + p.envAmount * velocity * p.sustain * 0.3, t + p.attack, p.decay / 3);
+  }
+
+  slide(time: number, pitch: Pitch): void {
+    const t = this.toCtx(time);
+    for (const osc of this.oscs) {
+      hold(osc.frequency, t);
+      osc.frequency.exponentialRampToValueAtTime(pitchToHz(pitch), t + this.params.glide);
+    }
+  }
+
+  release(time: number): void {
+    const t = this.toCtx(time);
+    const tc = this.params.release / 3;
+    hold(this.vca.gain, t);
+    this.vca.gain.setTargetAtTime(0, t, tc);
+    hold(this.filter.frequency, t);
+    this.filter.frequency.setTargetAtTime(this.params.cutoff, t, tc);
+  }
+
+  // --- internals ---
+
+  private click(time: number): void {
+    const src = new AudioBufferSourceNode(this.ctx, { buffer: this.clickBuffer });
+    src.connect(this.master);
+    src.onended = () => this.pendingClicks.delete(src);
+    this.pendingClicks.add(src);
+    src.start(this.toCtx(time));
+  }
+
+  /**
+   * Performance-clock time → AudioContext time, so a sound scheduled for time t is *heard* at t,
+   * the same moment a MIDI message with that timestamp leaves the computer.
+   */
+  private toCtx(time: number): number {
+    const ts = this.ctx.getOutputTimestamp();
+    const ctxTime =
+      ts.contextTime !== undefined && ts.performanceTime
+        ? ts.contextTime + (time * 1000 - ts.performanceTime) / 1000
+        : this.ctx.currentTime + (time - now());
+    return Math.max(ctxTime + this.latencyMs / 1000, this.ctx.currentTime);
+  }
+}
+
+/** Freeze a parameter at its value at time t, dropping anything scheduled after. */
+function hold(param: AudioParam, t: number): void {
+  if (typeof param.cancelAndHoldAtTime === 'function') {
+    param.cancelAndHoldAtTime(t);
+  } else {
+    param.cancelScheduledValues(t);
+    param.setValueAtTime(param.value, t);
+  }
+}
+
+function makeClick(ctx: BaseAudioContext): AudioBuffer {
+  const length = Math.floor(ctx.sampleRate * 0.03);
+  const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  const decay = ctx.sampleRate * 0.004;
+  for (let i = 0; i < length; i++) data[i] = (Math.random() * 2 - 1) * Math.exp(-i / decay) * 0.8;
+  return buffer;
+}

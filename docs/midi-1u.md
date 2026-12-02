@@ -1,0 +1,57 @@
+# Intellijel MIDI 1U: notes for the lab
+
+Source: the Intellijel MIDI 1U manual (v1.1, 2021, and the firmware 1.2 edition, 2023). Intellijel also lists a v1.2 manual dated 2026-01-06, which hasn't been read yet. Current firmware is 1.2.8.0.
+
+## Connection
+
+- The module has no MIDI jack of its own. It receives the Palette case's MIDI inputs: **USB** and **TRS type A**.
+- The Palette's **MIDI OUT acts as a thru** for "MIDI data received at its MIDI IN jack". It's unclear whether USB data is included (test bench, test 8).
+- Configure the module with the Intellijel Config app (Mac/Windows) over the same USB MIDI port. Close the app before running the lab, because the lab opens the port exclusively.
+
+## Jacks (single mode, synth 1)
+
+| Jack  | Default | Notes |
+|-------|---------|-------|
+| PITCH | 1V/oct, ±5 V | note 0 = −5 V, note 120 = +5 V, **plus pitch bend** |
+| VEL   | 0–5 V velocity | |
+| GATE  | high (5 V) while a note is held | |
+| TRIG  | +5 V trigger on every note-on | length 5–100 ms (default 5) |
+| MOD   | CC 1 (mod wheel) | reassignable; 0–5 V or ±5 V |
+| CC    | CC 2 (breath) | reassignable; 0–5 V or ±5 V |
+| CLK   | divided MIDI clock | /1 (= every tick), /3, /6, /12, /24, /48, /96 |
+| RST   | trigger on MIDI reset, or Run gate | Run: high while clock is running |
+
+MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw ≥ 1.2), Reset, Run, CC number (7-bit), CC number (HighRes, 14-bit), channel aftertouch, Pitch, Gate, Trigger or Velocity.
+
+**Dual mode** keeps CLK and RST. MOD, CC and TRIG then become pitch, velocity and gate for a second voice on another channel. The CVx 1U expander adds 8 more fully assignable outputs.
+
+## Per-voice settings (Config app)
+
+- **Pitch Bend Range**: 1–24 semitones. It must match the lab's setting (test bench Setup).
+- **Coarse Tuning**: ±24 semitones.
+- **Note Priority**: Last / Highest / Lowest.
+- **Trigger Length**: 5–100 ms.
+- **Portamento** (fw ≥ 1.2): CC 65 = 127 on / 0 off, and CC 5 sets the time, 0 to about 1.1 s, with constant-time slew.
+
+## Results so far (2026-12-01)
+
+- The module's synth 1 was listening on **channel 10**, not 1. Find the channel with `tools/midi-ping.ps1`, then use LEARN to change it.
+- On the MIDI 1U, tests 1–3 (pitch bend, 19-EDO walk, gate and trigger articulation) all behaved as expected.
+- Mother-32: the default MIDI pitch-bend range is **±12 semitones**. Measured bends matched ±12, not the ±2 the page assumed. It can be set to 0–12 with RPN 0 (CC101 = 0, CC100 = 0, CC6 = semitones), which the test bench now sends. One odd reading needs a re-check: −51¢ from C sounded as F, where ±12 predicts D.
+
+- Mother-32 at ±2 (sent via RPN): pitch bend is accurate.
+- Mother-32: slides into every note (Glide knob fully CCW, even at 12 divisions) went away after a **power cycle**. The cause is probably glide state left over from MIDI portamento (CC 65/CC 5) or a sequencer started by MIDI Start/clock. The Mother-32 receives every message sent to the port, including the clock and Start messages from tests 5, 6 and 9.
+- Mother-32 tracking: about +9 to +11¢ per octave sharp going up, and −8 to −9¢ per octave flat going down. It affects all notes, not only microtonal ones. The **Calibration** card on the test bench corrects it in software. The Mother-32 also plays MIDI notes 121–127 the same as 109–115.
+
+## Not in the manual: to measure (test bench)
+
+- [ ] DAC resolution, i.e. how finely pitch bend can actually move PITCH (test 1)
+- [x] Accuracy of a 19-EDO walk against a tuner (test 2)
+- [x] Articulation of detached, back-to-back and overlapping notes (test 3)
+- [ ] Mother-32 at ±2 via RPN: is the range kept after a power cycle? How fine are its bend steps?
+- [ ] Does portamento apply to detached notes, and to bend-only changes? (test 4)
+- [ ] Does CLK at /1 pass irregular ticks through 1:1, or regenerate a tempo? (Running vs Always) (test 5)
+- [ ] Which message fires RST: Start, Song Position, or System Reset? (test 6)
+- [ ] Is HighRes CC the MSB on CC n plus the LSB on CC n+32? (test 7)
+- [ ] Does USB MIDI reach the Mother-32 through the Palette's MIDI OUT? (test 8)
+- [ ] The Mother-32's pitch-bend range (test 1, with Mother-32 as the target)

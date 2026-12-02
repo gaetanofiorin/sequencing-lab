@@ -1,0 +1,255 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Sequencing Lab · Hardware test bench</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 16 16%22%3E%3Crect x=%221%22 y=%228%22 width=%223%22 height=%227%22 fill=%22%23e8a33d%22/%3E%3Crect x=%226%22 y=%224%22 width=%223%22 height=%2211%22 fill=%22%23e8a33d%22/%3E%3Crect x=%2211%22 y=%221%22 width=%223%22 height=%2214%22 fill=%22%23e8a33d%22/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="/src/pages/style.css" />
+  </head>
+  <body>
+    <header class="bar">
+      <div class="title"><a href="./">Sequencing Lab</a> <span class="dim">/</span> Hardware test bench</div>
+      <div class="status">
+        <span id="midi-status" class="pill">MIDI: not connected</span>
+        <span id="audio-status" class="pill">Synth: off</span>
+        <span id="transport-status" class="pill">Stopped</span>
+      </div>
+      <div class="actions">
+        <button id="stop" title="Esc">Stop</button>
+        <button id="panic" class="danger" title="All notes off on every channel">Panic</button>
+      </div>
+      <div id="message" class="message" hidden></div>
+    </header>
+
+    <main>
+      <!-- ───────────────────────── Setup ───────────────────────── -->
+      <section class="card">
+        <h2>Setup</h2>
+        <div class="grid">
+          <fieldset>
+            <legend>MIDI output</legend>
+            <button id="connect">Connect MIDI</button>
+            <label>Port <select id="port"><option value="">— none —</option></select></label>
+            <label>Timing offset (ms) <input id="midi-latency" type="number" value="0" step="1" data-persist /></label>
+            <p class="hint">The port is opened exclusively. Close the Intellijel Config app before connecting.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>MIDI 1U · synth 1</legend>
+            <label>Channel <input id="u-channel" type="number" min="1" max="16" value="1" data-persist /></label>
+            <label>Bend range (semitones) <input id="u-bend" type="number" min="1" max="24" value="2" data-persist /></label>
+            <p class="hint">Must match <em>Pitch Bend Range</em> for synth 1 in the Intellijel Config app.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Mother-32</legend>
+            <label>Channel <input id="m-channel" type="number" min="1" max="16" value="2" data-persist /></label>
+            <label>Bend range (semitones) <input id="m-bend" type="number" min="1" max="12" value="2" data-persist /></label>
+            <label class="check"><input id="m-rpn" type="checkbox" checked data-persist /> Send range to the Mother-32</label>
+            <button id="m-rpn-send">Send range now</button>
+            <label>Bend ahead of note (ms) <input id="m-bendlead" type="number" min="0" max="200" step="5" value="0" data-persist /></label>
+            <p class="hint">The Mother-32 defaults to ±12 and takes 0–12 over MIDI (RPN). When ticked, the range is sent on connect and whenever it changes.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Tests play on</legend>
+            <label>Target
+              <select id="target" data-persist>
+                <option value="u">MIDI 1U · synth 1</option>
+                <option value="m">Mother-32</option>
+                <option value="none">No hardware</option>
+              </select>
+            </label>
+            <label class="check"><input id="monitor" type="checkbox" checked data-persist /> Also play on internal synth</label>
+            <label>Retrigger gap (ms) <input id="retrig-gap" type="number" min="0" max="50" value="2" step="0.5" data-persist /></label>
+            <p class="hint">Gate-low time forced between back-to-back notes.</p>
+          </fieldset>
+
+          <fieldset>
+            <legend>Internal synth</legend>
+            <button id="audio">Start audio</button>
+            <label>Volume <input id="volume" type="range" min="0" max="1" step="0.01" value="0.5" data-persist /></label>
+            <label>Cutoff <input id="cutoff" type="range" min="80" max="4000" step="1" value="500" data-persist /></label>
+            <label>Resonance <input id="resonance" type="range" min="0.5" max="20" step="0.1" value="5" data-persist /></label>
+            <label>Timing offset (ms) <input id="synth-latency" type="number" value="0" step="1" data-persist /></label>
+          </fieldset>
+        </div>
+        <p class="hint">Note numbers: 60 = middle C, shown here as C4 (Intellijel's manual calls it C3). Pitches like 60.25 mean 25 cents above it.</p>
+      </section>
+
+      <!-- ───────────────────────── Calibration ───────────────────────── -->
+      <section class="card">
+        <h2>Calibration</h2>
+        <p>Corrects an instrument that plays progressively sharp or flat across its range. For a few notes spread over the range,
+          press <b>Play</b>, read the tuner, and type the reading in cents (e.g. <code>12</code> if it reads +12, <code>-8</code> if −8).
+          Two or three readings are enough; more handle uneven tracking. Let analog oscillators warm up first.</p>
+        <div class="row">
+          <span class="readout" id="cal-device"></span>
+          <label class="check"><input id="cal-apply" type="checkbox" checked data-persist /> Apply calibration</label>
+          <button id="cal-clear">Clear readings</button>
+        </div>
+        <div class="table-wrap"><table id="cal-table"></table></div>
+        <p class="look"><b>Look for:</b> after entering readings, <b>Check</b> plays each note corrected, and the tuner should read close to 0.
+          The correction then applies to every test, and to everything the lab sends to this instrument.
+          The MIDI 1U's readings belong to whichever oscillator its PITCH output is patched to: re-measure if you repatch.</p>
+      </section>
+
+      <!-- ───────────────────────── 1 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">1</span> Reference tone &amp; pitch-bend accuracy</h2>
+        <p>Holds one note so you can read it on a tuner, and moves it in cents using pitch bend only.</p>
+        <div class="row">
+          <label>Note <input id="ref-note" type="number" min="0" max="127" step="1" value="69" data-persist /></label>
+          <label class="wide">Cents <input id="ref-cents" type="range" min="-100" max="100" step="1" value="0" /> <output id="ref-cents-out">0</output></label>
+          <button id="ref-hold">Hold</button>
+        </div>
+        <p class="readout" id="ref-info"></p>
+        <p class="look"><b>Look for:</b> the tuner matches the target. Sweep ±50¢: the reading should follow in 1¢ steps with no jumps.
+          If the offset reads differently from what you asked, the receiver's bend range is not what's set above:
+          actual range = set range × measured offset ÷ requested offset. Note whether the
+          <b>GATE</b> stays high while you sweep (it should: only bend messages are sent).</p>
+      </section>
+
+      <!-- ───────────────────────── 2 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">2</span> Tuning walk</h2>
+        <p>Steps through a scale, one degree at a time. Each row shows what a tuner should read.</p>
+        <div class="row">
+          <label>Equal divisions <input id="walk-edo" type="number" min="1" max="96" value="19" data-persist /></label>
+          <label>or Scala file <input id="walk-scl" type="file" accept=".scl,.txt" /></label>
+          <button id="walk-scl-clear" hidden>Use equal divisions</button>
+          <label>Start note <input id="walk-ref" type="number" step="0.01" value="60" data-persist /></label>
+          <label>Step (s) <input id="walk-len" type="number" min="0.1" step="0.1" value="1" data-persist /></label>
+          <label>Direction
+            <select id="walk-dir" data-persist><option value="up">Up one period</option><option value="updown">Up and down</option></select>
+          </label>
+          <button id="walk-play" class="primary">Play</button>
+        </div>
+        <p class="readout" id="walk-name"></p>
+        <div class="table-wrap"><table id="walk-table"></table></div>
+        <p class="look"><b>Look for:</b> every step lands on the tuner within a few cents of the table.
+          A steady drift across the octave points to the 1V/oct calibration (MIDI 1U, or the receiving oscillator's tracking), not the bend.</p>
+      </section>
+
+      <!-- ───────────────────────── 3 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">3</span> Gate &amp; trigger articulation</h2>
+        <p>Loops three groups of four notes: <b>detached</b> (half length), <b>adjacent</b> (full length, back to back), <b>overlapping</b> (130%, legato).</p>
+        <div class="row">
+          <label>Step (s) <input id="art-step" type="number" min="0.05" step="0.05" value="0.3" data-persist /></label>
+          <button id="art-play" class="primary">Play loop</button>
+          <span class="readout" id="art-now"></span>
+        </div>
+        <p class="look"><b>Look for</b> on the GATE and TRIG LEDs (or a scope):
+          detached: four separate gates, four triggers.
+          Adjacent: the gate drops for the retrigger gap between notes. Does your envelope retrigger? If not, raise the gap.
+          Overlapping: does <b>GATE stay high</b> through all four while <b>TRIG still fires</b> on each? If so, gate and trigger can carry different rhythms.</p>
+      </section>
+
+      <!-- ───────────────────────── 4 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">4</span> Glide (MIDI 1U portamento)</h2>
+        <p>Firmware 1.2+: CC 65 switches portamento on or off, CC 5 sets its time (0 to about 1.1 s). Sent on the target's channel.</p>
+        <div class="row">
+          <button id="porta-on">Portamento on</button>
+          <button id="porta-off">Portamento off</button>
+          <label class="wide">Time (CC 5) <input id="porta-time" type="range" min="0" max="127" step="1" value="40" data-persist /> <output id="porta-time-out">40</output></label>
+          <button id="porta-play" class="primary">Play phrase</button>
+          <span class="readout" id="porta-now"></span>
+        </div>
+        <p class="look"><b>Look for:</b> does it glide on <b>detached</b> notes too, or only <b>legato</b> ones?
+          In the last group the note number stays the same and only the bend changes. Is that glided too, or does it jump?</p>
+      </section>
+
+      <!-- ───────────────────────── 5 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">5</span> CLK as a free trigger line</h2>
+        <p>Sends MIDI clock ticks at irregular times, as a rhythm, not a tempo. The internal synth plays them as clicks.</p>
+        <div class="row">
+          <label>Rhythm
+            <select id="clk-pattern" data-persist>
+              <option value="accel">Accelerando / ritardando</option>
+              <option value="random">Random (new each play)</option>
+              <option value="euclid">Euclidean 5 in 13</option>
+            </select>
+          </label>
+          <label class="check"><input id="clk-startstop" type="checkbox" data-persist /> Send Start before and Stop after</label>
+          <button id="clk-play" class="primary">Play loop</button>
+        </div>
+        <p class="look"><b>Set up:</b> CLK division <b>/1</b> (CLK button on the module). Try Clock Mode <i>Running</i> and <i>Always</i> in the Config app.
+          <b>Look for:</b> one CLK pulse per tick, following the rhythm exactly. If pulses carry on at a steady rate during the pattern's long gaps,
+          the module is rebuilding a tempo rather than passing ticks through. Also try assigning MOD to <i>Clock (Running)</i>, division 1.</p>
+      </section>
+
+      <!-- ───────────────────────── 6 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">6</span> Transport messages → RST jack</h2>
+        <p>Sends one system message immediately (to every device on the port).</p>
+        <div class="row">
+          <button data-sys="fa">Start</button>
+          <button data-sys="fb">Continue</button>
+          <button data-sys="fc">Stop</button>
+          <button data-sys="f2,00,00">Song Position 0</button>
+          <button data-sys="ff" title="Asks every receiver to return to its power-up state">System Reset</button>
+        </div>
+        <p class="look"><b>Look for:</b> in <i>Reset</i> mode (factory default), which message lights the RST LED?
+          In <i>Run</i> mode, does the gate go high on Start and low on Stop, or only while clock ticks arrive (try test 5 with Start/Stop)?</p>
+      </section>
+
+      <!-- ───────────────────────── 7 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">7</span> MOD &amp; CC jacks: gates and modulation</h2>
+        <p>Factory defaults: MOD follows CC 1, CC follows CC 2. Sent on the target's channel.</p>
+        <div class="row">
+          <label>Controller <input id="cc-num" type="number" min="0" max="127" value="1" data-persist /></label>
+          <label class="check"><input id="cc-hires" type="checkbox" data-persist /> 14-bit</label>
+          <label class="wide">Value <input id="cc-value" type="range" min="0" max="1" step="0.0001" value="0" /> <output id="cc-value-out">0</output></label>
+        </div>
+        <div class="row">
+          <button id="cc-gates" class="primary">Gate rhythm (loop)</button>
+          <button id="cc-ramp" class="primary">Slow ramp (8 s)</button>
+          <button id="cc-tri" class="primary">Triangle LFO (loop)</button>
+        </div>
+        <p class="look"><b>Look for:</b> the gate rhythm switches the jack fully between 0 and 5 V on time.
+          On a scope, the 7-bit ramp shows 128 visible steps; with 14-bit on, and the jack set to <i>CC Number (HighRes)</i>, it should look smooth.</p>
+      </section>
+
+      <!-- ───────────────────────── 8 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">8</span> Mother-32 through the Palette</h2>
+        <p>Plays a short microtonal phrase on the Mother-32's channel, whatever the target above.</p>
+        <div class="row"><button id="m32-play" class="primary">Play phrase on Mother-32</button></div>
+        <p class="look"><b>Look for:</b> if the Mother-32 plays, USB MIDI does pass through to the Palette's MIDI OUT.
+          Then set the target to Mother-32 and run tests 1–3 on it. Test 1 also reveals its pitch-bend range.</p>
+      </section>
+
+      <!-- ───────────────────────── 9 ───────────────────────── -->
+      <section class="card">
+        <h2><span class="n">9</span> Timing</h2>
+        <p>A steady stream of short notes (and clock ticks). Listen for unevenness; also try switching to another tab while it plays.</p>
+        <div class="row">
+          <label>Interval (s) <input id="tim-interval" type="number" min="0.02" step="0.005" value="0.125" data-persist /></label>
+          <label>Length (s) <input id="tim-length" type="number" min="1" step="1" value="16" data-persist /></label>
+          <label class="check"><input id="tim-pulses" type="checkbox" checked data-persist /> with CLK ticks</label>
+          <button id="tim-play" class="primary">Play</button>
+        </div>
+        <p class="readout" id="tim-stats">No run yet.</p>
+        <p class="look"><b>Look for:</b> <i>late events</i> should stay at 0, and the <i>longest scheduler gap</i> well under the 120 ms lookahead.</p>
+      </section>
+
+      <!-- ───────────────────────── Monitor ───────────────────────── -->
+      <section class="card">
+        <h2>MIDI monitor</h2>
+        <div class="row">
+          <label class="check"><input id="log-pause" type="checkbox" /> Pause</label>
+          <button id="log-clear">Clear</button>
+          <span class="hint">Times are when each message is due (s), not when it was queued.</span>
+        </div>
+        <pre id="log"></pre>
+      </section>
+    </main>
+
+    <script type="module" src="/src/pages/testBench.ts"></script>
+  </body>
+</html>
