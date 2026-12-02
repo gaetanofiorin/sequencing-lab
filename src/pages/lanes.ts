@@ -275,7 +275,7 @@ function tuningChanged(): void {
   $('scl-wrap').hidden = patch.tuning !== 'scala';
   $('tuning-name').textContent = `${tuning.name} · ${tuning.size} degrees per ${+tuning.period.toFixed(2)}¢`;
   savePatch();
-  renderPreview();
+  renderCycleInfo();
 }
 
 // ───────────────────────── engine, player, outputs ─────────────────────────
@@ -373,8 +373,6 @@ function showStep(k: number, step: Step): void {
   step.ids.forEach((id, i) => {
     document.querySelector(`.lane[data-id="${id}"] .cell[data-cell="${step.cell[i]}"]`)?.classList.add('now');
   });
-  const col = previewIndex(k);
-  if (col >= 0) document.querySelectorAll(`#preview [data-k="${col}"]`).forEach((el) => el.classList.add('now'));
   renderStream(k);
   const p = tuning.pitch(step.degree);
   const n = Math.round(p);
@@ -475,7 +473,7 @@ input('beat').addEventListener('change', () => {
   input('beat').value = String(patch.beatMs);
   showBpm();
   savePatch();
-  renderPreview();
+  renderCycleInfo();
 });
 input('base').addEventListener('change', () => {
   patch.base = Math.min(127, Math.max(0, parseFloat(input('base').value) || 60));
@@ -585,7 +583,7 @@ function lanesChanged(redrawLanes: boolean): void {
   savePatch();
   engine.setLanes(patch.lanes);
   if (redrawLanes) renderLanes();
-  renderPreview();
+  renderCycleInfo();
 }
 
 function laneFor(el: Element): { lane: Lane; index: number } | null {
@@ -671,42 +669,26 @@ $('reset-patch').addEventListener('click', () => {
   applyPatch(examplePatch());
 });
 
-// ───────────────────────── cycle preview ─────────────────────────
+// ───────────────────────── cycle summary ─────────────────────────
 
-const PREVIEW_MAX = 128;
-let cycle: CycleInfo = findCycle(patch.lanes);
+/** Degree range of the whole cycle, so the stream keeps a stable vertical scale. */
+let cycleRange = { lo: 0, hi: 0 };
 
-function previewIndex(k: number): number {
-  if (cycle.length === null) return k < PREVIEW_MAX ? k : -1;
-  const i = k < cycle.leadIn ? k : cycle.leadIn + ((k - cycle.leadIn) % cycle.length);
-  return i < PREVIEW_MAX ? i : -1;
-}
-
-function renderPreview(): void {
-  cycle = findCycle(patch.lanes);
+/** Work out the cycle (length, degrees used) and show it as one line above the stream. */
+function renderCycleInfo(): void {
+  const cycle: CycleInfo = findCycle(patch.lanes);
   const total = cycle.length === null ? cycle.steps.length : cycle.leadIn + cycle.length;
-  const steps = cycle.steps.slice(0, total);
-  const shown = steps.slice(0, PREVIEW_MAX);
-  const used = [...new Set(steps.map((s) => s.degree))].sort((a, b) => a - b);
-
+  const degrees = cycle.steps.slice(0, total).map((s) => s.degree);
+  const used = [...new Set(degrees)].sort((a, b) => a - b);
   const seconds = cycle.length === null ? null : (cycle.length * patch.beatMs) / 1000;
   $('cycle-info').textContent =
     (cycle.length === null
       ? 'Cycle: longer than 4096 beats'
       : `Cycle: ${cycle.length} beats (${seconds! < 60 ? `${+seconds!.toFixed(1)} s` : `${Math.floor(seconds! / 60)} min ${Math.round(seconds! % 60)} s`})`) +
     (cycle.leadIn ? ` after a ${cycle.leadIn}-beat lead-in` : '') +
-    ` · degrees used: ${used.join(' ')}` +
-    (shown.length < total ? ` · showing the first ${shown.length} beats` : '');
-
-  previewRange = {
-    lo: Math.min(...shown.map((s) => s.degree)),
-    hi: Math.max(...shown.map((s) => s.degree)),
-  };
-  $('preview').innerHTML = stripHtml(shown, { ...previewRange, firstBeat: 0, dataK: true });
+    ` · degrees used: ${used.join(' ')}`;
+  cycleRange = { lo: Math.min(...degrees), hi: Math.max(...degrees) };
 }
-
-/** Degree range of the cycle preview, reused by the stream so both share a vertical scale. */
-let previewRange = { lo: 0, hi: 0 };
 
 interface StripOptions {
   lo: number;
@@ -717,8 +699,6 @@ interface StripOptions {
   now?: number;
   /** Steps from this index on are drawn dimmed (not yet played). */
   futureFrom?: number;
-  /** Tag columns with data-k for later highlighting (cycle preview). */
-  dataK?: boolean;
 }
 
 /** Draw steps as columns: pitch, degree, and one row per rhythm destination in use. */
@@ -726,16 +706,15 @@ function stripHtml(steps: Step[], o: StripOptions): string {
   const height = (d: number) => (o.hi === o.lo ? 30 : 4 + ((d - o.lo) / (o.hi - o.lo)) * 56);
   const cls = (i: number) =>
     'pv-cell' + (i === o.now ? ' now' : '') + (o.futureFrom !== undefined && i >= o.futureFrom ? ' future' : '');
-  const k = (i: number) => (o.dataK ? ` data-k="${i}"` : '');
 
   const pitchCells = steps
     .map((s, i) => {
       const p = tuning.pitch(s.degree);
       const title = `beat ${o.firstBeat + i + 1}: degree ${s.degree} → ${noteName(Math.round(p))} (${pitchToHz(p).toFixed(1)} Hz)`;
-      return `<span class="${cls(i)}"${k(i)} title="${esc(title)}"><i class="pv-dot" style="bottom:${height(s.degree)}px"></i></span>`;
+      return `<span class="${cls(i)}" title="${esc(title)}"><i class="pv-dot" style="bottom:${height(s.degree)}px"></i></span>`;
     })
     .join('');
-  const degreeCells = steps.map((s, i) => `<span class="${cls(i)}"${k(i)}>${s.degree}</span>`).join('');
+  const degreeCells = steps.map((s, i) => `<span class="${cls(i)}">${s.degree}</span>`).join('');
 
   const rows = [`<div class="pv-row pv-pitch"><span class="pv-label">pitch</span>${pitchCells}</div>`];
   rows.push(`<div class="pv-row"><span class="pv-label">degree</span>${degreeCells}</div>`);
@@ -750,7 +729,7 @@ function stripHtml(steps: Step[], o: StripOptions): string {
           if (s.start[j]) mark = '●';
           else if (!mark) mark = '━';
         });
-        return `<span class="${cls(i)} pv-mark"${k(i)}>${mark}</span>`;
+        return `<span class="${cls(i)} pv-mark">${mark}</span>`;
       })
       .join('');
     rows.push(`<div class="pv-row"><span class="pv-label">${label}</span>${marks}</div>`);
@@ -774,8 +753,8 @@ function renderStream(k: number): void {
   const steps = [...past, ...future];
   const degrees = steps.map((s) => s.degree);
   $('stream').innerHTML = stripHtml(steps, {
-    lo: Math.min(previewRange.lo, ...degrees),
-    hi: Math.max(previewRange.hi, ...degrees),
+    lo: Math.min(cycleRange.lo, ...degrees),
+    hi: Math.max(cycleRange.hi, ...degrees),
     firstBeat: k - past.length + 1,
     now: past.length - 1,
     futureFrom: past.length,
@@ -797,5 +776,5 @@ navigator.permissions
 showBpm();
 tuningChanged();
 renderLanes();
-renderPreview();
+renderCycleInfo();
 renderPatchBar();
