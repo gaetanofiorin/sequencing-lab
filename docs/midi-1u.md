@@ -50,7 +50,7 @@ MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw �
 - [x] Articulation of detached, back-to-back and overlapping notes (test 3)
 - [x] With overlapping (legato) notes, **GATE stays high through the phrase while TRIG fires on every note**, confirmed 2026-12-02. One note stream therefore gives two rhythmic layers: phrases on GATE, attacks on TRIG.
 - [ ] Mother-32 at ±2 via RPN: is the range kept after a power cycle? How fine are its bend steps?
-- [ ] Does portamento apply to detached notes, and to bend-only changes? (test 4)
+- [x] Portamento (CC 65 on) **glides in every case**: detached notes, legato notes, and bend-only changes. It slews the whole PITCH output. Confirmed 2026-12-02. For glide on chosen notes only, the sequencer can switch CC 65 on and off per note.
 - [ ] Does CLK at /1 pass irregular ticks through 1:1, or regenerate a tempo? (Running vs Always) (test 5)
 - [ ] Which message fires RST: Start, Song Position, or System Reset? (test 6)
 - [ ] Is HighRes CC the MSB on CC n plus the LSB on CC n+32? (test 7)
