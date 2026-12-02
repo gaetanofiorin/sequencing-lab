@@ -19,6 +19,21 @@ export interface SynthParams {
   volume: number;
 }
 
+/**
+ * What drives the amplitude envelope.
+ * - 'gate': the notes do (attack-decay-sustain-release, legato notes glide);
+ * - 'trigger': notes only set the pitch, and an attack-decay envelope fires on trigger events from
+ *   the chosen line ('any' = every line), like an envelope patched to a trigger output.
+ */
+export interface SynthEnvelope {
+  mode: 'gate' | 'trigger';
+  line: string;
+  /** seconds */
+  attack: number;
+  /** seconds, roughly the time to fade to silence */
+  decay: number;
+}
+
 const PEAK = 0.9;
 
 /**
@@ -29,6 +44,7 @@ const PEAK = 0.9;
  */
 export class MonoSynth implements Sink, MonoVoice {
   readonly ctx: AudioContext;
+  envelope: SynthEnvelope = { mode: 'gate', line: 'any', attack: 0.005, decay: 0.3 };
   params: SynthParams = {
     attack: 0.005,
     decay: 0.3,
@@ -132,6 +148,11 @@ export class MonoSynth implements Sink, MonoVoice {
       case 'pulse':
         this.click(ev.time);
         break;
+      case 'trigger':
+        if (this.envelope.mode === 'trigger' && (this.envelope.line === 'any' || this.envelope.line === ev.line)) {
+          this.fire(ev.time);
+        }
+        break;
       default:
         break; // controls and raw MIDI have no meaning here (yet)
     }
@@ -161,6 +182,7 @@ export class MonoSynth implements Sink, MonoVoice {
       hold(osc.frequency, t);
       osc.frequency.setValueAtTime(pitchToHz(pitch), t);
     }
+    if (this.envelope.mode === 'trigger') return; // notes only set the pitch
     const level = PEAK * velocity;
     const gain = this.vca.gain;
     hold(gain, t);
@@ -177,11 +199,29 @@ export class MonoSynth implements Sink, MonoVoice {
     const t = this.toCtx(time);
     for (const osc of this.oscs) {
       hold(osc.frequency, t);
-      osc.frequency.exponentialRampToValueAtTime(pitchToHz(pitch), t + this.params.glide);
+      // With trigger envelopes the pitch steps like a CV into an oscillator; with gate envelopes, legato glides.
+      if (this.envelope.mode === 'trigger') osc.frequency.setValueAtTime(pitchToHz(pitch), t);
+      else osc.frequency.exponentialRampToValueAtTime(pitchToHz(pitch), t + this.params.glide);
     }
   }
 
+  /** Attack-decay envelope (amplitude, plus a little filter), as from a trigger. */
+  fire(time: number, velocity = 0.9): void {
+    const t = this.toCtx(time);
+    const { attack, decay } = this.envelope;
+    const p = this.params;
+    const gain = this.vca.gain;
+    hold(gain, t);
+    gain.linearRampToValueAtTime(PEAK * velocity, t + attack);
+    gain.setTargetAtTime(0, t + attack, decay / 4);
+    const fc = this.filter.frequency;
+    hold(fc, t);
+    fc.linearRampToValueAtTime(p.cutoff + p.envAmount * velocity * 0.6, t + attack);
+    fc.setTargetAtTime(p.cutoff, t + attack, decay / 4);
+  }
+
   release(time: number): void {
+    if (this.envelope.mode === 'trigger') return; // the envelope decays by itself
     const t = this.toCtx(time);
     const tc = this.params.release / 3;
     hold(this.vca.gain, t);

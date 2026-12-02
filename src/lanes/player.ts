@@ -94,6 +94,11 @@ export class LanesPlayer implements Pattern {
       }
     }
 
+    // Abstract triggers, one per destination that fires (for the internal synth's envelope).
+    for (const line of ['gate', 'clk', 'mod', 'cc'] as const) {
+      if (this.dest(lanes, cur, line, beat).start) out.push({ kind: 'trigger', time: t, line });
+    }
+
     // CLK: one pulse per trigger start.
     if (this.dest(lanes, cur, 'clk', beat).start) out.push(pulse(t));
 

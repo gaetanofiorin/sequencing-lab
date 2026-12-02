@@ -36,6 +36,18 @@
             </select>
           </label>
           <label class="check"><input id="monitor" type="checkbox" checked /> Internal synth</label>
+          <label>envelope
+            <select id="synth-env">
+              <option value="any">AD on every rhythm lane</option>
+              <option value="gate">AD on voice-gate lanes</option>
+              <option value="clk">AD on CLK lanes</option>
+              <option value="mod">AD on MOD lanes</option>
+              <option value="cc">AD on CC lanes</option>
+              <option value="follow">follows the voice gate (sustains)</option>
+            </select>
+          </label>
+          <label class="ad">A (ms) <input id="env-a" type="number" min="1" max="2000" step="1" /></label>
+          <label class="ad">D (ms) <input id="env-d" type="number" min="10" max="5000" step="10" /></label>
         </div>
         <div class="row">
           <label>Beat (ms) <input id="beat" type="number" min="20" max="5000" step="5" /></label>

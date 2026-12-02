@@ -56,7 +56,17 @@ export interface RawMidiEvent {
   bytes: number[];
 }
 
-export type SeqEvent = NoteEvent | ControlEvent | PulseEvent | RawMidiEvent;
+/**
+ * A trigger on a named rhythm line ('gate', 'clk', 'mod', 'cc', ...), independent of how the line
+ * reaches hardware. Listeners such as the internal synth's envelope use it; MIDI outputs ignore it.
+ */
+export interface TriggerEvent {
+  kind: 'trigger';
+  time: number;
+  line: string;
+}
+
+export type SeqEvent = NoteEvent | ControlEvent | PulseEvent | RawMidiEvent | TriggerEvent;
 
 /** All event times are seconds. Inside patterns: since transport start. At sinks: absolute (see clock.ts). */
 export function note(time: number, duration: number, pitch: Pitch, velocity = 0.8): NoteEvent {

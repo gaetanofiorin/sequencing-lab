@@ -82,7 +82,14 @@ function loadPatch(): Patch {
 }
 
 let patch = loadPatch();
-const setup: { voice: string; monitor: boolean } = { voice: 'u', monitor: true, ...JSON.parse(localStorage.getItem(SETUP_KEY) ?? '{}') };
+const setup: { voice: string; monitor: boolean; synthEnv: string; attackMs: number; decayMs: number } = {
+  voice: 'u',
+  monitor: true,
+  synthEnv: 'any',
+  attackMs: 5,
+  decayMs: 300,
+  ...JSON.parse(localStorage.getItem(SETUP_KEY) ?? '{}'),
+};
 
 function savePatch(): void {
   localStorage.setItem(PATCH_KEY, JSON.stringify(patch));
@@ -136,8 +143,21 @@ function voiceSink(): Sink | null {
   return setup.voice === 'u' ? rig.midi1u : setup.voice === 'm' ? rig.mother32 : null;
 }
 
+/** Configure the internal synth's envelope from the setup controls. */
+function applySynthEnvelope(): void {
+  document.querySelectorAll<HTMLElement>('label.ad').forEach((el) => (el.hidden = setup.synthEnv === 'follow'));
+  if (!rig.synth) return;
+  rig.synth.envelope = {
+    mode: setup.synthEnv === 'follow' ? 'gate' : 'trigger',
+    line: setup.synthEnv,
+    attack: setup.attackMs / 1000,
+    decay: setup.decayMs / 1000,
+  };
+}
+
 async function play(): Promise<void> {
   await rig.ensureAudio();
+  applySynthEnvelope();
   transport.stop();
   const voice = voiceSink();
   const synth = setup.monitor && rig.audioRunning ? rig.synth : null;
@@ -146,10 +166,19 @@ async function play(): Promise<void> {
     message('Nothing to play on: connect MIDI, or tick Internal synth.');
     return;
   }
-  const split = new SplitSink(
-    (ev) => (ev.kind === 'note' ? [voice, synth] : ev.kind === 'pulse' ? [jacks, synth] : ev.kind === 'control' ? [jacks] : []),
-    [voice, synth, jacks],
-  );
+  const split = new SplitSink((ev) => {
+    switch (ev.kind) {
+      case 'note':
+        return [voice, synth]; // the synth takes its pitch (and, if following the gate, its envelope) from notes
+      case 'trigger':
+        return [synth]; // fires the synth's AD envelope
+      case 'pulse':
+      case 'control':
+        return [jacks];
+      default:
+        return [];
+    }
+  }, [voice, synth, jacks]);
   player.rewind();
   transport.play([{ pattern: player, sinks: [split] }]);
   pill('transport-status', 'Playing', 'live');
@@ -226,14 +255,37 @@ select('port').addEventListener('change', async () => {
 
 select('voice').value = setup.voice;
 input('monitor').checked = setup.monitor;
-for (const id of ['voice', 'monitor']) {
+select('synth-env').value = setup.synthEnv;
+input('env-a').value = String(setup.attackMs);
+input('env-d').value = String(setup.decayMs);
+
+function saveSetup(): void {
+  localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+}
+
+// Changing where things are routed restarts playback with the new routing.
+for (const id of ['voice', 'monitor', 'synth-env']) {
   $(id).addEventListener('change', () => {
     setup.voice = select('voice').value;
     setup.monitor = input('monitor').checked;
-    localStorage.setItem(SETUP_KEY, JSON.stringify(setup));
+    setup.synthEnv = select('synth-env').value;
+    saveSetup();
+    applySynthEnvelope();
     if (transport.running) void play();
   });
 }
+// Envelope times apply live.
+for (const id of ['env-a', 'env-d']) {
+  $(id).addEventListener('change', () => {
+    setup.attackMs = Math.min(2000, Math.max(1, parseFloat(input('env-a').value) || 5));
+    setup.decayMs = Math.min(5000, Math.max(10, parseFloat(input('env-d').value) || 300));
+    input('env-a').value = String(setup.attackMs);
+    input('env-d').value = String(setup.decayMs);
+    saveSetup();
+    applySynthEnvelope();
+  });
+}
+applySynthEnvelope();
 
 for (const type of ['pointerdown', 'keydown']) {
   document.addEventListener(type, () => void rig.ensureAudio(), { capture: true, once: true });

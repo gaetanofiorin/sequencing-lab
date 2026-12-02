@@ -89,6 +89,8 @@ export class MidiMonoSink implements Sink, MonoVoice {
       case 'raw':
         this.out.send(ev.bytes, ev.time);
         break;
+      case 'trigger':
+        break; // abstract trigger lines reach hardware as pulses or controls, sent separately
     }
   }
 

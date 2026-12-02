@@ -45,6 +45,20 @@ describe('LanesPlayer', () => {
     expect(ns[2].time + ns[2].duration).toBeCloseTo(3); // run ends: released
   });
 
+  it('announces every trigger by line, for listeners like the internal synth', () => {
+    const lanes: Lane[] = [
+      { id: 'G', kind: 'rhythm', cells: cells('x.'), dest: 'gate', tie: false },
+      { id: 'C', kind: 'rhythm', cells: cells('x..'), dest: 'clk', tie: false },
+    ];
+    const triggers = play(lanes, 4).filter((e) => e.kind === 'trigger');
+    expect(triggers.map((e) => [e.time, e.kind === 'trigger' && e.line])).toEqual([
+      [0, 'gate'],
+      [0, 'clk'],
+      [2, 'gate'],
+      [3, 'clk'],
+    ]);
+  });
+
   it('CLK lanes send one pulse per trigger', () => {
     const lanes: Lane[] = [{ id: 'C', kind: 'rhythm', cells: cells('x.xx'), dest: 'clk', tie: false }];
     const pulses = play(lanes, 4).filter((e) => e.kind === 'pulse');
