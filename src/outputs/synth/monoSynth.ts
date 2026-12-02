@@ -19,7 +19,7 @@ export interface SynthParams {
   volume: number;
 }
 
-const PEAK = 0.5;
+const PEAK = 0.9;
 
 /**
  * A small monophonic subtractive synth for auditioning without hardware:

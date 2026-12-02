@@ -198,13 +198,33 @@ async function openPort(id: string): Promise<void> {
 
 // Internal synth
 
-on('audio', 'click', async () => {
-  if (!synth) synth = new MonoSynth();
-  await synth.resume();
-  applySynthSettings();
-  pill('audio-status', `Synth: on (${Math.round((synth.ctx.outputLatency || synth.ctx.baseLatency) * 1000)} ms output latency)`, 'ok');
-  $('audio').textContent = 'Audio on';
-});
+/**
+ * Browsers only allow sound after a user gesture, once per page load. Start the synth on the
+ * first click or key press anywhere, so it is ready whenever a test wants to use it.
+ */
+async function ensureAudio(): Promise<void> {
+  if (!synth) {
+    synth = new MonoSynth();
+    synth.ctx.onstatechange = () => updateAudioStatus();
+    applySynthSettings();
+  }
+  if (synth.ctx.state !== 'running') await synth.resume().catch(() => {});
+  updateAudioStatus();
+}
+
+function updateAudioStatus(): void {
+  if (!synth) return;
+  const running = synth.ctx.state === 'running';
+  const latency = Math.round((synth.ctx.outputLatency || synth.ctx.baseLatency) * 1000);
+  if (running) pill('audio-status', `Synth: on (${latency} ms output latency)`, 'ok');
+  else pill('audio-status', 'Synth: blocked by the browser, click Start audio', 'bad');
+  $('audio').textContent = running ? 'Audio on' : 'Start audio';
+}
+
+on('audio', 'click', () => void ensureAudio());
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, () => void ensureAudio(), { capture: true, once: true });
+}
 
 // ───────────────────────── transport ─────────────────────────
 
