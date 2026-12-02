@@ -218,10 +218,26 @@ function updateAudioStatus(): void {
   const latency = Math.round((synth.ctx.outputLatency || synth.ctx.baseLatency) * 1000);
   if (running) pill('audio-status', `Synth: on (${latency} ms output latency)`, 'ok');
   else pill('audio-status', 'Synth: blocked by the browser, click Start audio', 'bad');
-  $('audio').textContent = running ? 'Audio on' : 'Start audio';
+  $('audio').textContent = running ? 'Test sound' : 'Start audio';
 }
 
-on('audio', 'click', () => void ensureAudio());
+/** Start audio if needed, then beep, so the button always gives an audible answer. */
+on('audio', 'click', async () => {
+  await ensureAudio();
+  if (synth?.ctx.state === 'running') synth.testTone();
+});
+
+// Live diagnostics: engine state, output latency, clock mapping and output level.
+setInterval(() => {
+  if (!synth) return;
+  const ctx = synth.ctx;
+  const rms = synth.level();
+  const db = rms > 1e-5 ? `${(20 * Math.log10(rms)).toFixed(0)} dB` : 'silent';
+  const skew = synth.clockSkewMs();
+  $('synth-diag').textContent =
+    `engine ${ctx.state} · ${ctx.sampleRate} Hz · output latency ${Math.round((ctx.outputLatency || ctx.baseLatency) * 1000)} ms` +
+    ` · clock ${skew === null ? 'simple' : `${skew.toFixed(0)} ms`} · level ${db}`;
+}, 200);
 for (const type of ['pointerdown', 'keydown']) {
   document.addEventListener(type, () => void ensureAudio(), { capture: true, once: true });
 }

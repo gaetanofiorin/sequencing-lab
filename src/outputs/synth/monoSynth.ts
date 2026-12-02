@@ -50,11 +50,15 @@ export class MonoSynth implements Sink, MonoVoice {
   private master: GainNode;
   private clickBuffer: AudioBuffer;
   private pendingClicks = new Set<AudioBufferSourceNode>();
+  private meter: AnalyserNode;
+  private meterData = new Float32Array(1024);
 
   constructor(ctx = new AudioContext({ latencyHint: 'interactive' })) {
     this.ctx = ctx;
     this.master = new GainNode(ctx, { gain: this.params.volume });
     this.master.connect(ctx.destination);
+    this.meter = new AnalyserNode(ctx, { fftSize: 1024 });
+    this.master.connect(this.meter);
     this.vca = new GainNode(ctx, { gain: 0 });
     this.vca.connect(this.master);
     this.filter = new BiquadFilterNode(ctx, { type: 'lowpass', frequency: this.params.cutoff, Q: this.params.resonance });
@@ -74,6 +78,37 @@ export class MonoSynth implements Sink, MonoVoice {
   /** Browsers only start audio after a user gesture: call this from a click handler. */
   async resume(): Promise<void> {
     await this.ctx.resume();
+  }
+
+  /** A plain 440 Hz beep, right now, bypassing all scheduling: for checking that sound comes out. */
+  testTone(): void {
+    const t = this.ctx.currentTime;
+    const osc = new OscillatorNode(this.ctx, { type: 'triangle', frequency: 440 });
+    const gain = new GainNode(this.ctx, { gain: 0 });
+    osc.connect(gain).connect(this.master);
+    gain.gain.setValueAtTime(0, t);
+    gain.gain.linearRampToValueAtTime(0.6, t + 0.01);
+    gain.gain.setTargetAtTime(0, t + 0.5, 0.05);
+    osc.start(t);
+    osc.stop(t + 1);
+  }
+
+  /** Current output level (RMS, 0..1) after the volume control. */
+  level(): number {
+    this.meter.getFloatTimeDomainData(this.meterData);
+    let sum = 0;
+    for (const x of this.meterData) sum += x * x;
+    return Math.sqrt(sum / this.meterData.length);
+  }
+
+  /**
+   * Diagnostics: how far the precise clock mapping (from getOutputTimestamp) is from the simple
+   * one (ms), or null when the browser gives no usable timestamp. Should be about −output latency.
+   */
+  clockSkewMs(): number | null {
+    const t = now();
+    const precise = this.preciseCtxTime(t);
+    return precise === null ? null : (precise - this.simpleCtxTime(t)) * 1000;
   }
 
   setVolume(v: number): void {
@@ -170,12 +205,24 @@ export class MonoSynth implements Sink, MonoVoice {
    * the same moment a MIDI message with that timestamp leaves the computer.
    */
   private toCtx(time: number): number {
-    const ts = this.ctx.getOutputTimestamp();
-    const ctxTime =
-      ts.contextTime !== undefined && ts.performanceTime
-        ? ts.contextTime + (time * 1000 - ts.performanceTime) / 1000
-        : this.ctx.currentTime + (time - now());
+    const simple = this.simpleCtxTime(time);
+    const precise = this.preciseCtxTime(time);
+    // Some audio drivers report implausible timestamps; then fall back to the simple mapping
+    // (which is late by the output latency, but never silent).
+    const ctxTime = precise !== null && Math.abs(precise - simple) < 0.5 ? precise : simple;
     return Math.max(ctxTime + this.latencyMs / 1000, this.ctx.currentTime);
+  }
+
+  /** Ignores output latency: sound is heard that much later than `time`. */
+  private simpleCtxTime(time: number): number {
+    return this.ctx.currentTime + (time - now());
+  }
+
+  /** Uses the browser's report of which sample is audible when; null if unavailable. */
+  private preciseCtxTime(time: number): number | null {
+    const ts = this.ctx.getOutputTimestamp();
+    if (!ts.contextTime || !ts.performanceTime) return null;
+    return ts.contextTime + (time * 1000 - ts.performanceTime) / 1000;
   }
 }
 
