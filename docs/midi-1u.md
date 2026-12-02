@@ -52,7 +52,7 @@ MOD and CC can each be set to: Clock (Always / Running, division 1–192 on fw �
 - [ ] Mother-32 at ±2 via RPN: is the range kept after a power cycle? How fine are its bend steps?
 - [x] Portamento (CC 65 on) **glides in every case**: detached notes, legato notes, and bend-only changes. It slews the whole PITCH output. Confirmed 2026-12-02. For glide on chosen notes only, the sequencer can switch CC 65 on and off per note.
 - [x] CLK at /1 **passes irregular ticks through 1:1** and stays silent in the pauses, in both Clock Mode Running and Always. Confirmed 2026-12-02. CLK can therefore carry a free rhythm line driven by MIDI clock bytes. Running mode is the safer choice, because the manual says Always keeps clocking after a MIDI Stop.
-- [ ] Which message fires RST: Start, Song Position, or System Reset? (test 6)
+- [x] In Reset mode, **RST fires on Start and on System Reset**. It doesn't fire on Continue, Stop or Song Position. Confirmed 2026-12-02. Start could serve as a fourth trigger line, but the Mother-32 also receives Start (and its sequencer may start), and System Reset resets every device on the line. Prefer MOD/CC for extra lines.
 - [ ] Is HighRes CC the MSB on CC n plus the LSB on CC n+32? (test 7)
 - [ ] Does USB MIDI reach the Mother-32 through the Palette's MIDI OUT? (test 8)
 - [ ] The Mother-32's pitch-bend range (test 1, with Mother-32 as the target)
